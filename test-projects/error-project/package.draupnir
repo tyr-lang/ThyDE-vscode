@@ -1,0 +1,5 @@
+# Error test package - contains intentional errors
+src=src
+name=error-project
+
+with tyr.lang

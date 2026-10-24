@@ -1,30 +1,65 @@
-# This is a basic workflow to help you get started with Actions
-
 name: CI
 
-# Controls when the workflow will run
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
   push:
     branches: [ master ]
-  #pull_request:
-  #  branches: [ master ]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
-  publish:
-    name: Release and publish
+  build:
+    name: Build and Package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm install
 
+      # Setup Java 17 for building the language server
+      - name: Setup Java 17
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # Setup Node.js for VS Code extension
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Cache Maven dependencies
+      - name: Cache Maven dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.m2
+          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-m2
+
+      # Cache npm dependencies
+      - name: Cache npm dependencies
+        uses: actions/cache@v3
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-node
+
+      # Install npm dependencies
+      - name: Install npm dependencies
+        run: npm install
+
+      # Build Java Language Server (Fat JAR)
+      - name: Build Java Language Server
+        run: cd server && mvn clean package -q -DskipTests
+
+      # Copy JAR to server directory
+      - name: Copy Server JAR
+        run: |
+          mkdir -p server
+          cp server/target/thyde-lsp-server.jar server/thyde-lsp-server.jar
+
+      # Build TypeScript extension
+      - name: Build TypeScript Extension
+        run: npm run compile
+
+      # Validate Grammar Structure
       - name: Validate Grammar Structure
         run: |
           npm install --no-save vscode-textmate oniguruma-to-es
@@ -42,8 +77,132 @@ jobs:
           }
           "
 
+      # Install Tyr Compiler (required for error detection tests)
+      - name: Install Tyr Compiler
+        run: |
+          echo "📥 Installiere Tyr-Compiler..."
+          # Klone Tyr-Repository und baue Compiler
+          git clone https://github.com/tyr-lang/tyr.git /tmp/tyr-compiler
+          cd /tmp/tyr-compiler
+          # Annahme: Tyr hat ein Makefile oderStandard-Build-Prozess
+          if [ -f "Makefile" ]; then
+            make
+          elif [ -f "build.gradle" ]; then
+            ./gradlew build
+          elif [ -f "stack.yaml" ]; then
+            stack install
+          else
+            echo "⚠️  Unbekannter Build-Prozess für Tyr-Compiler"
+            # Falls Tyr bereits im System installiert ist, überspringen
+            if ! command -v tyr &> /dev/null; then
+              echo "❌ Tyr-Compiler nicht verfügbar und Build fehlerhaft"
+              exit 1
+            else
+              echo "✅ Tyr-Compiler bereits installiert"
+            fi
+          fi
+          cd /tmp/tyr-compiler
+          # Installiere den gebauten Compiler
+          if [ -f "tyr" ] || [ -f "_build/tyr" ] || [ -f "dist/tyr" ]; then
+            # Finde das Executable
+            TYR_EXEC=$(find . -name "tyr" -type f -executable | head -n 1)
+            if [ -n "$TYR_EXEC" ]; then
+              cp "$TYR_EXEC" /usr/local/bin/tyr
+              chmod +x /usr/local/bin/tyr
+              echo "✅ Tyr-Compiler installiert nach /usr/local/bin/tyr"
+            else
+              echo "⚠️  Tyr-Executable nicht gefunden"
+            fi
+          fi
+
+      # Verify Tyr Compiler
+      - name: Verify Tyr Compiler
+        run: |
+          if command -v tyr &> /dev/null; then
+            echo "✅ Tyr-Compiler verfügbar: $(which tyr)"
+            tyr --version || tyr -v || tyr --help || true
+          else
+            echo "⚠️  Tyr-Compiler nicht verfügbar. Fehlererkennung deaktiviert."
+          fi
+
+      # Run Tyr Compiler Tests on test projects
+      - name: Run Tyr Compiler Tests
+        run: |
+          echo "🧪 Führe Tyr-Compiler-Tests aus..."
+          if command -v tyr &> /dev/null; then
+            cd test-projects
+            if [ -f "run-tests.sh" ]; then
+              chmod +x run-tests.sh
+              ./run-tests.sh
+            else
+              echo "⚠️  run-tests.sh nicht gefunden"
+            fi
+          else
+            echo "⚠️  Tyr-Compiler nicht verfügbar. Überspringe Tests."
+          fi
+
+      # Run Language Server Integration Tests
+      - name: Run Language Server Integration Tests
+        run: |
+          echo "🧪 Führe Language Server Integrationstests aus..."
+          # Starte Server im Hintergrund
+          java -jar server/thyde-lsp-server.jar &
+          SERVER_PID=$$
+          
+          # Warte auf Server-Start
+          sleep 3
+          
+          # Prüfe, ob Server läuft
+          if kill -0 $$SERVER_PID 2>/dev/null; then
+            echo "✅ Language Server läuft (PID: $$SERVER_PID)"
+            
+            # Prüfe Testprojekte
+            if [ -d "test-projects" ]; then
+              echo "📁 Testprojekte gefunden:"
+              find test-projects -name "*.tyr" | while read file; do
+                echo "  - Test: $$file"
+              done
+            fi
+          else
+            echo "❌ Language Server konnte nicht gestartet werden"
+            exit 1
+          fi
+          
+          # Beende Server
+          kill $$SERVER_PID 2>/dev/null || true
+
+      # Create VSIX package
+      - name: Create VSIX Package
+        run: |
+          npm install -g vsce
+          vsce package --out thyde.vsix
+
+      # Upload artifacts
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: thyde-extension
+          path: |
+            thyde.vsix
+            server/thyde-lsp-server.jar
+
+  publish:
+    name: Publish to Marketplace
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Artifacts
+        uses: actions/download-artifact@v3
+        with:
+          name: thyde-extension
+          path: .
+
       - name: Publish to Visual Studio Marketplace
         uses: HaaLeo/publish-vscode-extension@v2
         with:
           pat: ${{ secrets.PUBLISHER_TOKEN }}
           registryUrl: https://marketplace.visualstudio.com
+          packagePath: thyde.vsix

@@ -1,0 +1,14 @@
+// Invalid module - contains intentional syntax errors for testing error detection
+
+with tyr.lang
+
+class Invalid {
+  // Syntax error: missing semicolon
+  var x = 42
+  
+  // Syntax error: invalid syntax
+  def broken() = 
+  
+  // Type error: trying to assign wrong type
+  var y: int = "string"
+}

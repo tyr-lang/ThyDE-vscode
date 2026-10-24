@@ -1,0 +1,21 @@
+// Simple Math module - tests basic type definitions and functions
+
+with tyr.lang
+
+class Math {
+  def add(x: int, y: int): int = x + y
+
+  def subtract(x: int, y: int): int = x - y
+
+  test "addition works" {
+    val m = new Math
+    4 == m.add(2, 2)
+    delete m
+  }
+
+  test "subtraction works" {
+    val m = new Math
+    5 == m.subtract(10, 5)
+    delete m
+  }
+}

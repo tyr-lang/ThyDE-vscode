@@ -1,2 +1,43 @@
+# Dependencies
 node_modules
+
+# Build outputs
 *.vsix
+out/
+target/
+server/target/
+
+# Tyr Compiler artifacts
+*.tl
+out.tl
+.draupnir/
+
+# Test outputs
+test-projects/actual-results/
+
+# IDE
+.idea/
+.vscode/
+.vs/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Test coverage
+coverage/
+
+# Temp files
+*.tmp
+*.temp

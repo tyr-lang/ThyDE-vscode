@@ -1,0 +1,19 @@
+// Data structures module - tests classes and generics
+
+with tyr.lang
+
+class Pair[T : Type[any], S : Type[any]] {
+  var first: T;
+  var second: S;
+  
+  new(first: T, second: S) {
+    this.first = first;
+    this.second = second;
+  }
+  
+  test "pair stores values" {
+    val p = new Pair[int, String](42, "hello")
+    42 == p.first && "hello" == p.second
+    delete p
+  }
+}

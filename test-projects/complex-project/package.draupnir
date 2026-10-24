@@ -1,0 +1,5 @@
+# Complex test package with multiple modules
+src=src
+name=complex-project
+
+with tyr.lang
