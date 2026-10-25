@@ -157,14 +157,23 @@ docker-up:
 		sh -c "cd /workspace/server && mvn clean package -q -DskipTests && cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar"
 
 # VS Code Development
-vscode:
+vscode: build-extension
 	@echo "$(GREEN)🎨 Starte VS Code für Development...$(NC)"
 	@echo ""
 	@if ! command -v code > /dev/null 2>&1; then \
 		echo "$(RED)❌ code (VS Code) nicht gefunden. Installiere VS Code.$(NC)"; \
 		exit 1; \
 	fi
-	code .
+	@VIX_FILE=$$(ls thyde-*.vsix 2>/dev/null | head -1); \
+	if [ -n "$$VIX_FILE" ]; then \
+		echo "$(GREEN)📥 Installiere Extension in VS Code...$(NC)"; \
+		code --install-extension "$$VIX_FILE"; \
+		echo "$(GREEN)✅ Extension geladen! Starte VS Code.$(NC)"; \
+		code .; \
+	else \
+		echo "$(RED)❌ Keine VSIX-Datei gefunden. Build fehlerhaft?$(NC)"; \
+		false; \
+	fi
 
 # Quick Test
 test:

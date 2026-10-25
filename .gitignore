@@ -6,6 +6,7 @@ node_modules
 out/
 target/
 server/target/
+*.jar
 
 # Tyr Compiler artifacts
 *.tl
