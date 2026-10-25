@@ -52,7 +52,6 @@ public class DiagnosticHandler {
 
         List<Diagnostic> diagnostics = new ArrayList<>();
 
-        // 1. Syntaxprufung via Tyr-Compiler
         if (TyrCompilerProxy.isTyrAvailable()) {
             String errorOutput = TyrCompilerProxy.checkSyntax(uri, text);
             if (errorOutput != null) {
@@ -60,7 +59,6 @@ public class DiagnosticHandler {
             }
         }
 
-        // 2. Fallback: Einfache Syntaxprufung (falls Compiler nicht verfgbar)
         if (diagnostics.isEmpty()) {
             diagnostics.addAll(simpleSyntaxCheck(text));
         }
@@ -74,13 +72,13 @@ public class DiagnosticHandler {
 
         while (matcher.find()) {
             String message = matcher.group("message");
-            int line = Integer.parseInt(matcher.group("line")) - 1; // 0-based
+            int line = Integer.parseInt(matcher.group("line")) - 1;
             int column = Integer.parseInt(matcher.group("column")) - 1;
 
             Diagnostic diagnostic = new Diagnostic();
             diagnostic.setRange(new Range(
                 new Position(line, column),
-                new Position(line, column + 1) // 1 Zeichen lang
+                new Position(line, column + 1)
             ));
             diagnostic.setMessage(message);
             diagnostic.setSeverity(DiagnosticSeverity.Error);
@@ -96,7 +94,6 @@ public class DiagnosticHandler {
 
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i].trim();
-            // Beispiel: Prufung auf fehlende Semikolons nach let/fun
             if ((line.startsWith("let ") || line.startsWith("fun ")) && !line.endsWith(";")) {
                 int endPos = line.length();
                 Diagnostic diagnostic = new Diagnostic();
@@ -134,5 +131,9 @@ public class DiagnosticHandler {
             offset = text.indexOf('\n', offset) + 1;
         }
         return offset + position.getCharacter();
+    }
+    
+    public String getDocumentContent(String uri) {
+        return documentCache.get(uri);
     }
 }

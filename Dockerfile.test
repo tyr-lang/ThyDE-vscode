@@ -1,0 +1,30 @@
+# Dockerfile für Integrationstests
+# Enthält Java Server + Testprojekte
+
+FROM eclipse-temurin:17-jdk-jammy
+
+WORKDIR /workspace
+
+# System Dependencies
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    git \
+    nodejs \
+    npm \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install vsce for packaging
+RUN npm install -g vsce
+
+# Kopiere Quellcode
+COPY . /workspace
+
+# Bauen (wird in docker-compose ausgeführt)
+# - Java Server
+# - TypeScript Extension
+
+# Setze Arbeitsverzeichnis
+WORKDIR /workspace
+
+# Standard-Befehl: Starte Language Server
+CMD ["java", "-jar", "server/thyde-lsp-server.jar"]

@@ -1,19 +1,20 @@
 package org.thyde.lsp.handlers;
 
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.thyde.lsp.MockTyrParser;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 public class DefinitionHandler {
-    public CompletableFuture<List<? extends Location>> handleDefinition(TextDocumentPositionParams params) {
+    public CompletableFuture<Either<List<? extends Location>, List<? extends LocationLink>>> handleDefinition(TextDocumentPositionParams params) {
         String uri = params.getTextDocument().getUri();
         Position position = params.getPosition();
         String text = MockTyrParser.getDocumentContent(uri);
 
         String word = extractWordAtPosition(text, position);
-        if (word == null) return CompletableFuture.completedFuture(List.of());
+        if (word == null) return CompletableFuture.completedFuture(Either.forLeft(List.of()));
 
         String[] lines = text.split("\n");
         for (int i = 0; i < lines.length; i++) {
@@ -27,10 +28,10 @@ public class DefinitionHandler {
                         new Position(i, charPos + word.length())
                     )
                 );
-                return CompletableFuture.completedFuture(List.of(location));
+                return CompletableFuture.completedFuture(Either.forLeft(List.of(location)));
             }
         }
-        return CompletableFuture.completedFuture(List.of());
+        return CompletableFuture.completedFuture(Either.forLeft(List.of()));
     }
 
     private String extractWordAtPosition(String text, Position position) {

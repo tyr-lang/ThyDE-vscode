@@ -24,14 +24,16 @@ public class TyrCompilerProxy {
         tyrExecutable = path;
     }
 
+    public static String getTyrExecutable() {
+        return tyrExecutable;
+    }
+
     public static boolean isTyrAvailable() {
         try {
-            // Teste, ob tyr verfgbar ist (ohne Argumente oder mit --help)
             Process process = new ProcessBuilder(tyrExecutable)
                 .redirectErrorStream(true)
                 .start();
             int exitCode = process.waitFor();
-            // Tyr ohne Argumente sollte einen Fehler oder Help ausgeben, aber exit code != 0 ist ok
             return true;
         } catch (Exception e) {
             return false;
@@ -40,12 +42,11 @@ public class TyrCompilerProxy {
 
     public static String checkSyntax(String uri, String content) {
         if (!isTyrAvailable()) {
-            return null; // Keine Prfung m6glich
+            return null;
         }
 
         try {
             Path tempFile = createTempFile(uri, content);
-            // Fhre 'tyr test' aus (wie vom User angegeben)
             Process process = new ProcessBuilder(
                 tyrExecutable,
                 "test",
@@ -56,9 +57,9 @@ public class TyrCompilerProxy {
             int exitCode = process.waitFor();
 
             if (exitCode != 0) {
-                return output; // Fehlerausgabe
+                return output;
             }
-            return null; // Kein Fehler
+            return null;
         } catch (Exception e) {
             System.err.println("[ERROR] Fehler beim Aufruf des Tyr-Compilers: " + e.getMessage());
             return null;
@@ -78,7 +79,7 @@ public class TyrCompilerProxy {
             try {
                 Files.deleteIfExists(file);
             } catch (IOException e) {
-                System.err.println("[WARN] Konnte Temp-Datei nicht lschen: " + file);
+                System.err.println("[WARN] Konnte Temp-Datei nicht loeschen: " + file);
             }
         });
         tempFiles.clear();

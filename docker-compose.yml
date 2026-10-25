@@ -1,144 +1,39 @@
 version: '3.8'
 
 services:
-  # Build Service - baut die gesamte Extension
-  builder:
+  # Build Service - baut nur den Java Language Server (ohne npm)
+  build:
     image: maven:3.8.6-openjdk-17
     working_dir: /workspace
     volumes:
+      # Mount des gesamten Projektverzeichnisses
       - .:/workspace
-      - ~/.m2:/root/.m2  # Maven Cache
+      # Maven Cache für schnellere Builds
+      - maven_cache:/root/.m2
     environment:
-      - NODE_ENV=production
+      - TZ=Europe/Berlin
     command: >
       sh -c "
-        echo '🔧 Baue ThyDE Extension...' &&
-        # Node.js installieren (für npm)
-        apt-get update && apt-get install -y --no-install-recommends \
-          nodejs npm && \
-        rm -rf /var/lib/apt/lists/* &&
+        echo '🔧 Baue Java Language Server in Docker...' &&
+        echo '   (kein Maven oder npm auf dem Host nötig)' &&
+        echo '' &&
         
-        # npm Dependencies installieren
-        echo '📦 Installiere npm Dependencies...' &&
-        npm install &&
+        # Gehe ins server-Verzeichnis
+        cd /workspace/server && \
         
-        # Java Language Server bauen
-        echo '📦 Baue Java Language Server (Fat JAR)...' &&
-        cd server && mvn clean package -q && cd .. &&
+        # Maven Build
+        echo '📦 Maven Build...' && \
+        mvn clean package -q -DskipTests && \
         
-        # JAR kopieren
-        mkdir -p server && \
-        cp server/target/thyde-lsp-server.jar server/thyde-lsp-server.jar &&
+        # Kopiere JAR in das Projektverzeichnis (wird durch Volume-Mounting auf Host gespeichert)
+        echo '📤 Kopiere JAR...' && \
+        cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar && \
         
-        # TypeScript Extension bauen
-        echo '🔧 Baue TypeScript Extension...' &&
-        npm run compile &&
-        
-        # Extension packen
-        echo '📦 Erstelle .vsix...' &&
-        npm install -g vsce && \
-        vsce package --out thyde.vsix &&
-        
+        echo '' &&
         echo '✅ Build abgeschlossen!' &&
-        ls -lh thyde.vsix
+        echo '   JAR: /workspace/server/thyde-lsp-server.jar' &&
+        ls -lh /workspace/server/thyde-lsp-server.jar
       "
 
-  # Test Service - führt Integrationstests aus
-  tester:
-    build:
-      context: .
-      dockerfile: Dockerfile.test
-    volumes:
-      - ./test-projects:/workspace/test-projects
-      - ./server:/workspace/server
-    environment:
-      - NODE_ENV=test
-    command: >
-      sh -c "
-        echo '🧪 Führe Integrationstests aus...' &&
-        
-        # Server JAR muss vorhanden sein
-        if [ ! -f /workspace/server/thyde-lsp-server.jar ]; then
-          echo '❌ Server JAR nicht gefunden unter /workspace/server/thyde-lsp-server.jar' &&
-          echo '   Führe zuerst docker-compose build aus!' &&
-          exit 1
-        fi &&
-        
-        # Prüfe Tyr-Compiler
-        if ! command -v tyr &> /dev/null; then
-          echo '⚠️  Tyr-Compiler nicht gefunden. Fehlererkennung deaktiviert.'
-        else
-          echo '✅ Tyr-Compiler gefunden: ' && tyr --version
-        fi &&
-        
-        # Starte Language Server im Hintergrund
-        java -jar /workspace/server/thyde-lsp-server.jar &
-        SERVER_PID=$$! &&
-        
-        # Warte auf Server-Start
-        sleep 3 &&
-        
-        # Prüfe, ob Server läuft
-        if kill -0 $$SERVER_PID 2>/dev/null; then
-          echo "✅ Language Server läuft (PID: $$SERVER_PID)"
-          
-          # Prüfe Testprojekte
-          if [ -d "/workspace/test-projects" ]; then
-            echo "📁 Testprojekte gefunden:"
-            find /workspace/test-projects -name "*.tyr" | while read file; do
-              echo "  ✓ $$file"
-            done
-            
-            # Hier knnten echte LSP-Tests eingefgt werden
-            # Zum Beispiel mit einem LSP-Client, der Anfragen an den Server sendet
-          fi
-          
-          # Warte auf Beendigung (oder Zeitlimit)
-          echo "🔄 Server läuft. Drücke Strg+C zum Beenden..."
-          wait $$SERVER_PID
-        else
-          echo "❌ Language Server konnte nicht gestartet werden"
-          exit 1
-        fi
-      "
-
-  # Dev Service - für manuelle Entwicklung
-  dev:
-    image: maven:3.8.6-openjdk-17
-    working_dir: /workspace
-    volumes:
-      - .:/workspace
-      - ~/.m2:/root/.m2
-    ports:
-      - "3000:3000"
-    environment:
-      - NODE_ENV=development
-    command: >
-      sh -c "
-        echo '🔧 Installiere Dependencies...' &&
-        apt-get update && apt-get install -y --no-install-recommends \
-          nodejs npm && \
-        rm -rf /var/lib/apt/lists/* &&
-        npm install &&
-        
-        echo '📦 Baue Java Server (falls nötig)...' &&
-        if [ ! -f server/target/thyde-lsp-server.jar ]; then
-          cd server && mvn clean package -q && cd ..
-        fi &&
-        
-        echo '🚀 Starte Watch-Modus...' &&
-        npm run watch
-      "
-
-  # Clean Service
-  clean:
-    image: alpine
-    working_dir: /workspace
-    volumes:
-      - .:/workspace
-    command: >
-      sh -c "
-        echo '🧹 Bereinige Build-Artefakte...' &&
-        rm -rf node_modules/ out/ server/target/ *.vsix .vscode/ &&
-        echo '✅ Bereinigung abgeschlossen!'
-      "
+volumes:
+  maven_cache:

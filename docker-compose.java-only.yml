@@ -1,0 +1,142 @@
+version: '3.8'
+
+services:
+  # Java Server Build - baut nur den Language Server (ohne npm)
+  java-builder:
+    build:
+      context: .
+      dockerfile: Dockerfile.java-only
+    volumes:
+      - ./server:/workspace/server  # Montiert das server-Verzeichnis
+      - ~/.m2:/root/.m2  # Maven Cache
+    environment:
+      - TZ=Europe/Berlin
+    command: >
+      sh -c "
+        echo '🔧 Baue Java Language Server (ohne npm)...' &&
+        
+        # Gehe ins server-Verzeichnis
+        cd /workspace/server && \
+        
+        # Maven Dependencies laden und Server bauen
+        echo '📦 Lade Maven Dependencies...' && \
+        mvn clean package -q -DskipTests && \
+        
+        echo '✅ Java Server Build erfolgreich!' && \
+        ls -lh target/thyde-lsp-server.jar && \
+        
+        # Kopiere JAR in das Projektverzeichnis
+        cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar && \
+        echo '📤 JAR kopiert nach: /workspace/server/thyde-lsp-server.jar' && \
+        ls -lh /workspace/server/thyde-lsp-server.jar
+      "
+    
+  # Test Service - testet den Language Server mit Testprojekten
+  tester:
+    image: eclipse-temurin:17-jdk-jammy
+    working_dir: /workspace
+    volumes:
+      - ./:/workspace  # Montiert das gesamte Projekt
+      - ~/.m2:/root/.m2
+    depends_on:
+      - java-builder
+    environment:
+      - TZ=Europe/Berlin
+    command: >
+      sh -c "
+        echo '🧪 Teste Language Server mit Testprojekten...' &&
+        
+        # Warte auf Build
+        sleep 2 &&
+        
+        # Prüfe, ob Server JAR existiert
+        if [ ! -f /workspace/server/thyde-lsp-server.jar ]; then
+          echo '❌ Server JAR nicht gefunden! Führe zuerst docker-compose build aus!' &&
+          exit 1
+        fi &&
+        
+        echo '✅ Server JAR gefunden' &&
+        ls -lh /workspace/server/thyde-lsp-server.jar &&
+        
+        # Prüfe Tyr-Compiler
+        if ! command -v tyr &> /dev/null; then
+          echo '⚠️  Tyr-Compiler nicht gefunden. Installiere tyr oder passe PATH an.'
+          echo '   Für lokale Tests: Docker Container mit tyr ausstatten oder auf Host mounten'
+          exit 1
+        else
+          echo '✅ Tyr-Compiler gefunden:' && tyr --version
+        fi &&
+        
+        # Starte Language Server im Hintergrund
+        echo '🚀 Starte Language Server...' &&
+        java -jar /workspace/server/thyde-lsp-server.jar &
+        SERVER_PID=$$! &&
+        
+        # Warte auf Server-Start
+        sleep 5 &&
+        
+        # Prüfe, ob Server läuft
+        if kill -0 $$SERVER_PID 2>/dev/null; then
+          echo "✅ Language Server läuft (PID: $$SERVER_PID)" &&
+          
+          # Teste mit einem Testprojekt
+          if [ -d "/workspace/test-projects/simple-project" ]; then
+            echo "📁 Teste simple-project..." &&
+            cd /workspace/test-projects/simple-project && \
+            
+            # Führe Tests manuell aus, um zu prüfen
+            echo "   Führe: tyr test -x=/tmp/junit-test -P=. -s" &&
+            tyr test -x=/tmp/junit-test -P=. -s 2>&1 | head -20 &&
+            
+            # Prüfe JUnit XML Ergebnisse
+            if [ -f /tmp/junit-test/TEST-simple-project-1.xml ]; then
+              echo "   ✅ JUnit XML Ergebnisse erzeugt" &&
+              cat /tmp/junit-test/TEST-simple-project-*.xml | head -5
+            else
+              echo "   ⚠️  Keine JUnit XML Ergebnisse gefunden (mögliches sleipnir Problem)"
+            fi
+          fi &&
+          
+          # Zeige Server Logs
+          echo "" &&
+          echo "📊 Server Logs (letzte 10 Zeilen):" &&
+          tail -10 /workspace/server/logs/* 2>/dev/null || echo "   Keine Logs gefunden" &&
+          
+          echo "" &&
+          echo "🔄 Server läuft. Drücke Strg+C zum Beenden..." &&
+          echo "   Du kannst jetzt VS Code von deinem Host aus starten und auf localhost verbinden" &&
+          wait $$SERVER_PID
+        else
+          echo "❌ Language Server konnte nicht gestartet werden"
+          exit 1
+        fi
+      "
+    
+  # Dev Service - für manuelle Entwicklung (nur Java)
+  dev:
+    image: eclipse-temurin:17-jdk-jammy
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - ~/.m2:/root/.m2
+    ports:
+      - "5007:5007"  # LSP Port
+    environment:
+      - TZ=Europe/Berlin
+    command: >
+      sh -c "
+        echo '🔧 Starte Development-Umgebung (nur Java Server)...' &&
+        
+        # Baue Server falls nötig
+        if [ ! -f /workspace/server/thyde-lsp-server.jar ]; then
+          echo '📦 Baue Server...' &&
+          cd /workspace/server && \
+          mvn clean package -q && \
+          cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar && \
+          cd /workspace
+        fi &&
+        
+        echo '✅ Server JAR vorhanden' &&
+        echo '🚀 Starte Language Server mit LSP Debugging...' &&
+        java -Dfile.encoding=UTF-8 -jar /workspace/server/thyde-lsp-server.jar
+      "

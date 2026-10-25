@@ -14,7 +14,7 @@ public class Server {
         OutputStream out = System.out;
 
         ThydeLanguageServer server = new ThydeLanguageServer();
-        Launcher<LanguageClient> launcher = LSPLauncher.createLauncher(server, in, out);
+        Launcher<LanguageClient> launcher = LSPLauncher.createServerLauncher(server, in, out);
         LanguageClient client = launcher.getRemoteProxy();
         server.connect(client);
 

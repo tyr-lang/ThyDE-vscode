@@ -1,6 +1,7 @@
 package org.thyde.lsp.handlers;
 
 import org.eclipse.lsp4j.*;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.thyde.lsp.MockTyrParser;
 
@@ -14,7 +15,7 @@ public class CompletionHandler {
         this.client = client;
     }
 
-    public CompletableFuture<List<CompletionItem>> handleCompletion(CompletionParams params) {
+    public CompletableFuture<Either<List<CompletionItem>, CompletionList>> handleCompletion(CompletionParams params) {
         String uri = params.getTextDocument().getUri();
         Position position = params.getPosition();
         String text = MockTyrParser.getDocumentContent(uri);
@@ -34,7 +35,8 @@ public class CompletionHandler {
             })
             .toList();
 
-        return CompletableFuture.completedFuture(items);
+        // Wrap in Either.left for lsp4j 1.0.0
+        return CompletableFuture.completedFuture(Either.forLeft(items));
     }
 
     private CompletionItemKind getKind(String word) {

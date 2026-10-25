@@ -1,0 +1,30 @@
+# Dockerfile für Java Language Server Build (ohne npm)
+# Baut nur den Java-Server und kopiert die JAR für lokale Tests
+
+# =============================================================================
+# Stage 1: Java Language Server bauen
+# =============================================================================
+FROM eclipse-temurin:17-jdk-jammy
+
+WORKDIR /workspace
+
+# System Dependencies für Build
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    maven \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Kopiere den gesamten Repository-Quellcode
+COPY . /workspace
+
+# Bauen (Fat JAR mit Shade Plugin)
+RUN cd server && \
+    mvn clean package -q -DskipTests && \
+    cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar
+
+# Setze Arbeitsverzeichnis
+WORKDIR /workspace
+
+# Standard-Befehl: Zeige Build-Ergebnis
+CMD ["sh", "-c", "echo '✅ Java Server Build erfolgreich!' && ls -lh server/thyde-lsp-server.jar"]

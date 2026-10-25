@@ -1,0 +1,23 @@
+# Dockerfile für VS Code Extension Build
+# Enthält Node.js 20 + OpenJDK 17 + Maven + vsce
+
+FROM node:20-bookworm
+
+WORKDIR /workspace
+
+# Install OpenJDK 17 and Maven
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    openjdk-17-jdk \
+    maven \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install vsce globally
+RUN npm install -g vsce
+
+COPY . /workspace
+
+WORKDIR /workspace
+
+CMD ["echo", "Builder Image ready"]
