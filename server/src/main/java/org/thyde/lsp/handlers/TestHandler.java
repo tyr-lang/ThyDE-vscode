@@ -87,8 +87,10 @@ public class TestHandler {
                 "test",
                 "-x=" + xmlDirPath,
                 "-P=" + projectPath.toString(),
-                "-s",  // Silent mode
-                "-t=" + extractClassNameFromUri(uri) + ".*"  // Nur Tests für diese Klasse
+                // Silent mode
+                "-s",
+                // Nur Tests für diese Klasse
+                "-t=" + extractClassNameFromUri(uri)
             ).redirectErrorStream(true).start();
             
             String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);

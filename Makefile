@@ -2,7 +2,7 @@
 # Ermöglicht einfaches Bauen mit Docker (ohne Host-Maven oder npm)
 # Build-Artefakte werden über Volume-Mounting direkt auf dem Host gespeichert
 
-.PHONY: help build build-java build-extension build-and-run clean docker-build docker-up
+.PHONY: help build build-java build-extension build-and-run build-release clean docker-build docker-up
 
 SHELL := /bin/bash
 
@@ -28,6 +28,7 @@ help:
 	@echo "  make build           - Baut Java Server mit Docker"
 	@echo "  make build-extension - Baut komplette VS Code Extension (.vsix)"
 	@echo "  make build-and-run   - Baut Extension und lädt sie in VS Code"
+	@echo "  make build-release   - Baut signierte Release-Version (erfordert Keystore!)"
 	@echo "  make build-no-cache  - Baut mit frischem Maven Cache"
 	@echo ""
 	@echo "🧹 Bereinigung:"
@@ -38,8 +39,20 @@ help:
 # Java Build mit Docker (nur Server)
 build: build-java
 
+# Keystore Setup - erstellt Dev-Keystore falls nicht vorhanden
+ensure-keystore:
+	@if [ ! -f server/signing/keystore.jks ]; then \
+		echo "$(YELLOW)🔐 Keystore nicht gefunden. Erstelle Development-Keystore...$(NC)"; \
+		mkdir -p server/signing; \
+		keytool -genkeypair -alias thyde -keyalg RSA -keysize 2048 -validity 3650 \
+			-keystore server/signing/keystore.jks -storepass changeit -keypass changeit \
+			-dname "CN=ThyDE Dev, OU=Dev, O=ThyDE, L=Test, ST=Test, C=DE" -noprompt; \
+		echo "$(GREEN)✅ Development-Keystore erstellt in server/signing/keystore.jks$(NC)"; \
+	fi
+
 # Java Build mit Docker (ohne Host-Maven/npm)
-build-java:
+# Builds entirely in container temp dir, copies artifact to host with proper permissions
+build-java: ensure-keystore
 	@echo "$(GREEN)📦 Baue Java Language Server mit Docker...$(NC)"
 	@echo "   (Kein Maven oder npm auf dem Host nötig)"
 	@echo ""
@@ -48,21 +61,26 @@ build-java:
 		exit 1; \
 	fi
 	docker pull $(MAVEN_IMAGE)
-	@echo "   Building in Docker..."
+	@echo "   Building in Docker container temp directory..."
+	@mkdir -p server
+	# Build entirely in container as current user, output to host
+	# Use host temp dir for Maven cache to ensure proper permissions
+	@mkdir -p /tmp/vscPlugin_m2_cache
+	@USER_ID=$$(id -u); \
+	GROUP_ID=$$(id -g); \
 	docker run --rm \
-		-v "$(shell pwd):/workspace" \
-		-v $(MAVEN_CACHE_VOLUME):/root/.m2 \
+		--user $$USER_ID:$$GROUP_ID \
+		-v "$(shell pwd)/server:/workspace/server" \
+		-v /tmp/vscPlugin_m2_cache:/home/user/.m2 \
 		$(MAVEN_IMAGE) \
-		sh -c "cd /workspace/server && mvn clean package -q -DskipTests"
-	@echo "   Copying JAR to root with proper permissions..."
-	@cp server/target/thyde-lsp-server.jar server/thyde-lsp-server.jar 2>/dev/null || true
-	@chmod 644 server/thyde-lsp-server.jar 2>/dev/null || true
+		sh -c "cd /workspace/server && \
+			mvn clean package -q -DskipTests -Dskip.signing=true"
 	@echo ""
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
 	@echo "   JAR: server/thyde-lsp-server.jar"
 
 # Komplette VS Code Extension bauen (inkl. Java Server + TypeScript + .vsix)
-build-extension:
+build-extension: ensure-keystore
 	@echo "$(GREEN)📦 Baue komplette VS Code Extension...$(NC)"
 	@echo ""
 	@if ! command -v docker > /dev/null 2>&1; then \
@@ -74,18 +92,28 @@ build-extension:
 		echo "$(YELLOW)🐳 Baue Builder-Image...$(NC)"; \
 		docker build -t $(BUILDER_IMAGE) -f $(BUILDER_DOCKERFILE) .; \
 	fi
+	@mkdir -p /tmp/vscPlugin_m2_cache /tmp/vscPlugin_npm_cache
+	# Copy source to container, build in temp, copy artifacts back
+	# Use current user to ensure proper file permissions
+	@USER_ID=$$(id -u); \
+	GROUP_ID=$$(id -g); \
 	docker run --rm \
+		--user $$USER_ID:$$GROUP_ID \
 		-v "$(shell pwd):/workspace" \
-		-v $(MAVEN_CACHE_VOLUME):/root/.m2 \
-		-v $(NPM_CACHE_VOLUME):/root/.npm \
+		-v /tmp/vscPlugin_m2_cache:/tmp/m2-cache \
+		-v /tmp/vscPlugin_npm_cache:/tmp/npm-cache \
 		$(BUILDER_IMAGE) \
-		sh -c "cd /workspace && \
+		sh -c "cp -r /workspace /tmp/build && \
+			mkdir -p /tmp/build/server/target && \
+			cd /tmp/build/server && \
+			mvn clean package -q -DskipTests -Dskip.signing=true -Dmaven.repo.local=/tmp/m2-cache && \
+			cd /tmp/build && \
+			export npm_config_cache=/tmp/npm-cache && \
 			npm install && \
-			cd server && mvn clean package -q -DskipTests && \
-			cd /workspace && \
-			cp server/target/thyde-lsp-server.jar server/thyde-lsp-server.jar && \
 			npm run compile && \
-			npx vsce package"
+			npx vsce package && \
+			cp /tmp/build/*.vsix /workspace/ && \
+			cp /tmp/build/server/target/thyde-lsp-server.jar /workspace/server/"
 	@echo ""
 	@echo "$(GREEN)✅ Extension Build abgeschlossen!$(NC)"
 	@echo "   VSIX: thyde-*.vsix"
@@ -103,6 +131,49 @@ build-and-run: build-extension
 		false; \
 	fi
 
+# Release Build - erfordert existierenden Keystore
+build-release: ensure-keystore
+	@echo "$(GREEN)📦 Baue signierte Release-Version...$(NC)"
+	@echo ""
+	@if [ ! -f server/signing/keystore.jks ]; then \
+		echo "$(RED)❌ Release-Build erfordert einen Keystore!$(NC)"; \
+		echo "   Erwartet: server/signing/keystore.jks"; \
+		echo "   Hinweis: Für Development Builds verwende 'make build-extension' statt 'make build-release'$(NC)"; \
+		exit 1; \
+	fi
+	@if ! command -v docker > /dev/null 2>&1; then \
+		echo "$(RED)❌ docker nicht gefunden. Installiere Docker.$(NC)"; \
+		exit 1; \
+	fi
+	# Baue Builder-Image falls nicht vorhanden
+	@if ! docker image inspect $(BUILDER_IMAGE) > /dev/null 2>&1; then \
+		echo "$(YELLOW)🐳 Baue Builder-Image...$(NC)"; \
+		docker build -t $(BUILDER_IMAGE) -f $(BUILDER_DOCKERFILE) .; \
+	fi
+	@mkdir -p /tmp/vscPlugin_m2_cache /tmp/vscPlugin_npm_cache
+	@USER_ID=$$(id -u); \
+	GROUP_ID=$$(id -g); \
+	docker run --rm \
+		--user $$USER_ID:$$GROUP_ID \
+		-v "$(shell pwd):/workspace" \
+		-v /tmp/vscPlugin_m2_cache:/tmp/m2-cache \
+		-v /tmp/vscPlugin_npm_cache:/tmp/npm-cache \
+		$(BUILDER_IMAGE) \
+		sh -c "cp -r /workspace /tmp/build && \
+			mkdir -p /tmp/build/server/target && \
+			cd /tmp/build/server && \
+			mvn clean package -q -DskipTests -Dskip.signing=false -Dmaven.repo.local=/tmp/m2-cache && \
+			cd /tmp/build && \
+			export npm_config_cache=/tmp/npm-cache && \
+			npm install && \
+			npm run compile && \
+			npx vsce package && \
+			cp /tmp/build/*.vsix /workspace/ && \
+			cp /tmp/build/server/target/thyde-lsp-server.jar /workspace/server/"
+	@echo ""
+	@echo "$(GREEN)✅ Release Build abgeschlossen!$(NC)"
+	@echo "   VSIX: thyde-*.vsix"
+
 # Build mit frischem Cache
 build-no-cache:
 	@echo "$(GREEN)📦 Baue mit frischem Maven Cache...$(NC)"
@@ -118,7 +189,7 @@ build-no-cache:
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
 
 # Alias für build
-build-java: build
+# (Removed circular dependency - build already depends on build-java)
 
 # Bereinigung
 clean:
@@ -154,11 +225,19 @@ docker-up:
 		echo "$(RED)❌ docker nicht gefunden. Installiere Docker.$(NC)"; \
 		exit 1; \
 	fi
+	@mkdir -p server
+	# Build as current user
+	# Use host temp dir for Maven cache to ensure proper permissions
+	@mkdir -p /tmp/vscPlugin_m2_cache
+	@USER_ID=$$(id -u); \
+	GROUP_ID=$$(id -g); \
 	docker run --rm \
-		-v "$(shell pwd):/workspace" \
-		-v $(MAVEN_CACHE_VOLUME):/root/.m2 \
+		--user $$USER_ID:$$GROUP_ID \
+		-v "$(shell pwd)/server:/workspace/server" \
+		-v /tmp/vscPlugin_m2_cache:/home/user/.m2 \
 		$(MAVEN_IMAGE) \
-		sh -c "cd /workspace/server && mvn clean package -q -DskipTests && cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar"
+		sh -c "cd /workspace/server && \
+			mvn clean package -q -DskipTests -Dskip.signing=true"
 
 # VS Code Development
 vscode: build-extension
