@@ -194,12 +194,12 @@ build-no-cache:
 # Bereinigung
 clean:
 	@echo "$(YELLOW)🧹 Bereinige Build-Artefakte...$(NC)"
-	-rm -rf server/target out/*.js out/extension.js server/thyde-lsp-server.jar *.vsix
+	-rm -rf server/target server/META-INF out/*.js out/extension.js server/thyde-lsp-server.jar *.vsix
 	@echo "$(GREEN)✅ Bereinigung abgeschlossen!$(NC)"
 
 clean-all:
 	@echo "$(YELLOW)🧹 Bereinige alles (inkl. Docker Volumes)...$(NC)"
-	-rm -rf server/target out server/thyde-lsp-server.jar *.vsix
+	-rm -rf server/target server/META-INF out server/thyde-lsp-server.jar *.vsix
 	@if command -v docker > /dev/null 2>&1; then \
 		docker volume rm $(MAVEN_CACHE_VOLUME) 2>/dev/null || true; \
 		docker volume rm $(NPM_CACHE_VOLUME) 2>/dev/null || true; \
