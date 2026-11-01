@@ -60,11 +60,11 @@ public class TestHandler {
             List<TestPosition> testPositions = findTestPositions(uri, text);
             if (testPositions.isEmpty()) {
                 // Keine Tests in dieser Datei
-                System.out.println("[INFO] Keine Tests gefunden in: " + uri);
+                System.err.println("[INFO] Keine Tests gefunden in: " + uri);
                 return;
             }
             
-            System.out.println("[INFO] Führe Tests aus für: " + uri + " (" + testPositions.size() + " Tests gefunden)");
+            System.err.println("[INFO] Führe Tests aus für: " + uri + " (" + testPositions.size() + " Tests gefunden)");
             
             // Erstelle temporäres Verzeichnis für JUnit XML
             Path tempXmlDir = Files.createTempDirectory("thyde-test-results-");
@@ -77,7 +77,7 @@ public class TestHandler {
             Path projectPath = findProjectRoot(filePath);
             
             if (projectPath == null) {
-                System.out.println("[WARN] Projektverzeichnis nicht gefunden für: " + uri);
+                System.err.println("[WARN] Projektverzeichnis nicht gefunden für: " + uri);
                 cleanupTempDirectory(tempXmlDir);
                 return;
             }
@@ -94,7 +94,7 @@ public class TestHandler {
             String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             int exitCode = process.waitFor();
             
-            System.out.println("[INFO] Testausführung abgeschlossen mit Exit-Code: " + exitCode + " für " + uri);
+            System.err.println("[INFO] Testausführung abgeschlossen mit Exit-Code: " + exitCode + " für " + uri);
             
             // Lese alle JUnit XML Dateien aus dem temporären Verzeichnis
             List<String> xmlContents = new ArrayList<>();
@@ -115,7 +115,7 @@ public class TestHandler {
                 allTestCases.addAll(TestResultParser.parseTestResults(xmlContent, projectPath.toString()));
             }
             
-            System.out.println("[INFO] Gefundene Testergebnisse: " + allTestCases.size());
+            System.err.println("[INFO] Gefundene Testergebnisse: " + allTestCases.size());
             
             // Verarbeite Testergebnisse und erstelle Diagnostics
             List<Diagnostic> diagnostics = createDiagnosticsForTests(uri, testPositions, allTestCases);

@@ -1,59 +1,158 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>org.thyde</groupId>
-  <artifactId>thyde-lsp-server</artifactId>
-  <version>0.1.0</version>
-  <packaging>jar</packaging>
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>org.thyde</groupId>
+    <artifactId>thyde-lsp-server</artifactId>
+    <version>0.1.0</version>
+    <packaging>jar</packaging>
 
-  <properties>
-    <maven.compiler.source>17</maven.compiler.source>
-    <maven.compiler.target>17</maven.compiler.target>
-    <lsp4j.version>1.0.0</lsp4j.version>
-    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-  </properties>
+    <properties>
+        <maven.compiler.source>17</maven.compiler.source>
+        <maven.compiler.target>17</maven.compiler.target>
+        <lsp4j.version>1.0.0</lsp4j.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- Signing properties -->
+        <keystore.password>changeit</keystore.password>
+        <key.password>changeit</key.password>
+    </properties>
 
-  <dependencies>
-    <!-- LSP4J -->
-    <dependency>
-      <groupId>org.eclipse.lsp4j</groupId>
-      <artifactId>org.eclipse.lsp4j</artifactId>
-      <version>${lsp4j.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.eclipse.lsp4j</groupId>
-      <artifactId>org.eclipse.lsp4j.jsonrpc</artifactId>
-      <version>${lsp4j.version}</version>
-    </dependency>
-  </dependencies>
+    <dependencies>
+        <!-- LSP4J -->
+        <dependency>
+            <groupId>org.eclipse.lsp4j</groupId>
+            <artifactId>org.eclipse.lsp4j</artifactId>
+            <version>${lsp4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.lsp4j</groupId>
+            <artifactId>org.eclipse.lsp4j.jsonrpc</artifactId>
+            <version>${lsp4j.version}</version>
+        </dependency>
+    </dependencies>
 
-  <build>
-    <plugins>
-      <!-- Fat JAR für Production (executable via java -jar) -->
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-shade-plugin</artifactId>
-        <version>3.5.0</version>
-        <executions>
-          <execution>
-            <phase>package</phase>
-            <goals>
-              <goal>shade</goal>
-            </goals>
-            <configuration>
-              <createDependencyReducedPom>false</createDependencyReducedPom>
-              <transformers>
-                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                  <mainClass>org.thyde.lsp.Server</mainClass>
-                </transformer>
-              </transformers>
-              <outputFile>target/thyde-lsp-server.jar</outputFile>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
-  </build>
+    <build>
+        <plugins>
+            <!-- Fat JAR für Production (executable via java -jar) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer
+                                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>org.thyde.lsp.Server</mainClass>
+                                </transformer>
+                            </transformers>
+                            <outputFile>target/thyde-lsp-server.jar</outputFile>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- JAR Signing and Verification using AntRun with exec -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <!-- Remove existing signature files before signing -->
+                    <execution>
+                        <id>remove-signatures</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <!-- Extract JAR to temp directory -->
+                                <mkdir
+                                    dir="${project.build.directory}/thyde-lsp-temp" />
+                                <unzip
+                                    src="${project.build.directory}/thyde-lsp-server.jar"
+                                    dest="${project.build.directory}/thyde-lsp-temp" />
+
+                                <!-- Remove signature files -->
+                                <delete>
+                                    <fileset
+                                        dir="${project.build.directory}/thyde-lsp-temp/META-INF">
+                                        <include name="*.SF" />
+                                        <include name="*.RSA" />
+                                        <include name="*.DSA" />
+                                    </fileset>
+                                </delete>
+
+                                <!-- Repackage JAR without signature files,
+                                preserving the manifest -->
+                                <jar
+                                    destfile="${project.build.directory}/thyde-lsp-server.jar"
+                                    basedir="${project.build.directory}/thyde-lsp-temp"
+                                    manifest="${project.build.directory}/thyde-lsp-temp/META-INF/MANIFEST.MF" />
+
+                                <!-- Clean up temp directory -->
+                                <delete
+                                    dir="${project.build.directory}/thyde-lsp-temp" />
+                            </target>
+                            <failOnError>true</failOnError>
+                        </configuration>
+                    </execution>
+                    <!-- Sign the shaded JAR -->
+                    <execution>
+                        <id>sign-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <exec executable="jarsigner" failonerror="true">
+                                    <arg value="-keystore" />
+                                    <arg
+                                        value="${project.basedir}/signing/keystore.jks" />
+                                    <arg value="-storepass" />
+                                    <arg value="${keystore.password}" />
+                                    <arg value="-keypass" />
+                                    <arg value="${key.password}" />
+                                    <arg value="-tsa" />
+                                    <arg value="http://timestamp.digicert.com" />
+                                    <arg
+                                        value="${project.build.directory}/thyde-lsp-server.jar" />
+                                    <arg value="thyde-lsp-server" />
+                                </exec>
+                            </target>
+                            <failOnError>true</failOnError>
+                        </configuration>
+                    </execution>
+                    <!-- Verify the signature -->
+                    <execution>
+                        <id>verify-signature</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <exec executable="jarsigner" failonerror="true">
+                                    <arg value="-verify" />
+                                    <arg value="-verbose" />
+                                    <arg
+                                        value="${project.build.directory}/thyde-lsp-server.jar" />
+                                </exec>
+                            </target>
+                            <failOnError>true</failOnError>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

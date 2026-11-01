@@ -13,7 +13,7 @@ RED := \033[0;31m
 NC := \033[0m
 
 # Docker Konfiguration
-MAVEN_IMAGE := maven:3.8.8-sapmachine-17
+MAVEN_IMAGE := maven:3-openjdk-17
 BUILDER_IMAGE := thyde-builder
 BUILDER_DOCKERFILE := Dockerfile.extension
 MAVEN_CACHE_VOLUME := vscPlugin_maven_cache
@@ -48,11 +48,15 @@ build-java:
 		exit 1; \
 	fi
 	docker pull $(MAVEN_IMAGE)
+	@echo "   Building in Docker..."
 	docker run --rm \
 		-v "$(shell pwd):/workspace" \
 		-v $(MAVEN_CACHE_VOLUME):/root/.m2 \
 		$(MAVEN_IMAGE) \
-		sh -c "cd /workspace/server && mvn clean package -q -DskipTests && cp target/thyde-lsp-server.jar /workspace/server/thyde-lsp-server.jar"
+		sh -c "cd /workspace/server && mvn clean package -q -DskipTests"
+	@echo "   Copying JAR to root with proper permissions..."
+	@cp server/target/thyde-lsp-server.jar server/thyde-lsp-server.jar 2>/dev/null || true
+	@chmod 644 server/thyde-lsp-server.jar 2>/dev/null || true
 	@echo ""
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
 	@echo "   JAR: server/thyde-lsp-server.jar"
@@ -119,12 +123,12 @@ build-java: build
 # Bereinigung
 clean:
 	@echo "$(YELLOW)🧹 Bereinige Build-Artefakte...$(NC)"
-	rm -rf server/target out/*.js out/extension.js server/thyde-lsp-server.jar *.vsix
+	-rm -rf server/target out/*.js out/extension.js server/thyde-lsp-server.jar *.vsix
 	@echo "$(GREEN)✅ Bereinigung abgeschlossen!$(NC)"
 
 clean-all:
 	@echo "$(YELLOW)🧹 Bereinige alles (inkl. Docker Volumes)...$(NC)"
-	rm -rf server/target out server/thyde-lsp-server.jar *.vsix
+	-rm -rf server/target out server/thyde-lsp-server.jar *.vsix
 	@if command -v docker > /dev/null 2>&1; then \
 		docker volume rm $(MAVEN_CACHE_VOLUME) 2>/dev/null || true; \
 		docker volume rm $(NPM_CACHE_VOLUME) 2>/dev/null || true; \
