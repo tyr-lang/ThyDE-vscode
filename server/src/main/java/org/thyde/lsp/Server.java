@@ -21,7 +21,7 @@ public class Server {
         ThydeLanguageClient client = launcher.getRemoteProxy();
         server.connect(client);
 
-        System.err.println("ThyDE Language Server v0.1.11 started.");
+        System.err.println("ThyDE Language Server v0.1.12 started.");
         if (!TyrCompilerProxy.isTyrAvailable()) {
             System.err.println("[WARN] Tyr compiler ('tyr') not found. Error detection disabled.");
         }

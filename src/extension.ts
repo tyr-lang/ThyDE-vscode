@@ -8,7 +8,7 @@ let client: LanguageClient;
 let outputChannel: vscode.OutputChannel;
 
 // Token type indices matching SemanticTokensHandler.TOKEN_TYPES
-const TOKEN_TYPE_COUNT = 41;
+const TOKEN_TYPE_COUNT = 42;
 
 // Modifier bit 0 = declaration (set by server for definitions)
 const MOD_DECLARATION = 1;
@@ -51,6 +51,101 @@ const CATEGORY_TIERS: Array<{ from: number; to: number; tier: number }> = [
     { from: 27, to: 32, tier: 3 },  // operators
     { from: 24, to: 24, tier: 4 },  // comment
     { from: 34, to: 35, tier: 4 },  // comment.tag/comment.doc
+    { from: 41, to: 41, tier: 4 },  // punctuation
+];
+
+// Fixed harmonious palette for the 'ThyDE dark' color theme.
+// Background #202020, foreground #FFFFFF. Deliberately limited palette:
+// dark orange keywords, soft gold functions, blue types/special identifiers,
+// green-to-teal literals, grey-green comments, neutral variables/operators.
+// Declaration variants are more intense than uses; test statuses are vivid.
+const DARK_THEME_USE = [
+    '#C9C9C9', // 0 variable
+    '#D9B36C', // 1 function
+    '#D9B36C', // 2 method
+    '#569CD6', // 3 class
+    '#569CD6', // 4 interface
+    '#569CD6', // 5 enum
+    '#569CD6', // 6 enumMember
+    '#C9C9C9', // 7 parameter
+    '#C9C9C9', // 8 property
+    '#569CD6', // 9 namespace
+    '#569CD6', // 10 type
+    '#C77B3C', // 11 keyword.storage
+    '#C77B3C', // 12 keyword.typeDecl
+    '#C77B3C', // 13 keyword.visibility
+    '#C77B3C', // 14 keyword.control
+    '#6A9955', // 15 keyword.literal
+    '#C77B3C', // 16 keyword.def
+    '#C77B3C', // 17 keyword.new
+    '#C77B3C', // 18 keyword.delete
+    '#C77B3C', // 19 keyword.member
+    '#C77B3C', // 20 keyword.with
+    '#C77B3C', // 21 keyword.extern
+    '#C77B3C', // 22 keyword.as
+    '#C77B3C', // 23 keyword.test
+    '#6B7668', // 24 comment
+    '#6A9955', // 25 string
+    '#4E9E8E', // 26 number
+    '#A6A6A6', // 27 operator
+    '#A6A6A6', // 28 operator.placement
+    '#A6A6A6', // 29 operator.extends
+    '#A6A6A6', // 30 operator.assign
+    '#A6A6A6', // 31 operator.varargs
+    '#A6A6A6', // 32 operator.definition
+    '#C77B3C', // 33 keyword.deleteDef
+    '#98C48A', // 34 comment.tag
+    '#82A67C', // 35 comment.doc
+    '#9AA0A6', // 36 test.pending
+    '#4ADE80', // 37 test.pass
+    '#FBBF24', // 38 test.skip
+    '#FF5C5C', // 39 test.fail
+    '#569CD6', // 40 placementTarget
+    '#4A4A4A', // 41 punctuation (, ; faded towards background)
+];
+const DARK_THEME_DECL = [
+    '#FFFFFF', // 0 variable
+    '#F0C987', // 1 function
+    '#F0C987', // 2 method
+    '#82B8F0', // 3 class
+    '#82B8F0', // 4 interface
+    '#82B8F0', // 5 enum
+    '#82B8F0', // 6 enumMember
+    '#FFFFFF', // 7 parameter
+    '#FFFFFF', // 8 property
+    '#82B8F0', // 9 namespace
+    '#82B8F0', // 10 type
+    '#E59A56', // 11 keyword.storage
+    '#E59A56', // 12 keyword.typeDecl
+    '#E59A56', // 13 keyword.visibility
+    '#E59A56', // 14 keyword.control
+    '#8FC177', // 15 keyword.literal
+    '#E59A56', // 16 keyword.def
+    '#E59A56', // 17 keyword.new
+    '#E59A56', // 18 keyword.delete
+    '#E59A56', // 19 keyword.member
+    '#E59A56', // 20 keyword.with
+    '#E59A56', // 21 keyword.extern
+    '#E59A56', // 22 keyword.as
+    '#E59A56', // 23 keyword.test
+    '#6B7668', // 24 comment
+    '#8FC177', // 25 string
+    '#6FC0AC', // 26 number
+    '#D4D4D4', // 27 operator
+    '#D4D4D4', // 28 operator.placement
+    '#D4D4D4', // 29 operator.extends
+    '#D4D4D4', // 30 operator.assign
+    '#D4D4D4', // 31 operator.varargs
+    '#D4D4D4', // 32 operator.definition
+    '#E59A56', // 33 keyword.deleteDef
+    '#98C48A', // 34 comment.tag
+    '#82A67C', // 35 comment.doc
+    '#9AA0A6', // 36 test.pending
+    '#4ADE80', // 37 test.pass
+    '#FBBF24', // 38 test.skip
+    '#FF5C5C', // 39 test.fail
+    '#82B8F0', // 40 placementTarget
+    '#4A4A4A', // 41 punctuation
 ];
 
 function tierOf(i: number): number {
@@ -65,6 +160,20 @@ function hsl(h: number, s: number, l: number): string {
 }
 
 function getDecorationRenderOptions(): { use: vscode.DecorationRenderOptions[]; declaration: vscode.DecorationRenderOptions[] } {
+    // The active theme label decides which palette to use. 'ThyDE dark' gets
+    // the fixed harmonious palette; 'ThyDE debug' and all other themes get
+    // the generated rainbow palette (useful for extension diagnosis).
+    const themeLabel = vscode.workspace
+        .getConfiguration('workbench')
+        .get<string>('colorTheme', '');
+
+    if (themeLabel === 'ThyDE dark') {
+        return {
+            use: DARK_THEME_USE.map(color => ({ color })),
+            declaration: DARK_THEME_DECL.map(color => ({ color })),
+        };
+    }
+
     const kind = vscode.window.activeColorTheme.kind;
     const isDark = kind === vscode.ColorThemeKind.Dark || kind === vscode.ColorThemeKind.HighContrast;
 
@@ -107,14 +216,20 @@ export function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(outputChannel);
 
     // Create decoration types for semantic token highlighting
-    const palettes = getDecorationRenderOptions();
-    useDecorationTypes = palettes.use.map(opts =>
-        vscode.window.createTextEditorDecorationType(opts)
+    recreateDecorationTypes();
+    context.subscriptions.push({
+        dispose: () => {
+            for (const t of [...useDecorationTypes, ...declarationDecorationTypes]) t.dispose();
+        }
+    });
+
+    // Switch palettes when the user picks another color theme
+    context.subscriptions.push(
+        vscode.window.onDidChangeActiveColorTheme(() => {
+            recreateDecorationTypes();
+            reapplyAllDecorations();
+        })
     );
-    declarationDecorationTypes = palettes.declaration.map(opts =>
-        vscode.window.createTextEditorDecorationType(opts)
-    );
-    context.subscriptions.push(...useDecorationTypes, ...declarationDecorationTypes);
 
     // Load configuration
     const serverConfig = vscode.workspace.getConfiguration('thyde.server');
@@ -257,6 +372,22 @@ export function activate(context: vscode.ExtensionContext) {
 
     outputChannel.appendLine('[INFO] ThyDE Language Client activated.');
     outputChannel.show();
+}
+
+/**
+ * Recreate decoration types from the palette of the active color theme.
+ * Called on activation and whenever the active color theme changes.
+ */
+function recreateDecorationTypes(): void {
+    for (const t of useDecorationTypes) t.dispose();
+    for (const t of declarationDecorationTypes) t.dispose();
+    const palettes = getDecorationRenderOptions();
+    useDecorationTypes = palettes.use.map(opts =>
+        vscode.window.createTextEditorDecorationType(opts)
+    );
+    declarationDecorationTypes = palettes.declaration.map(opts =>
+        vscode.window.createTextEditorDecorationType(opts)
+    );
 }
 
 /**

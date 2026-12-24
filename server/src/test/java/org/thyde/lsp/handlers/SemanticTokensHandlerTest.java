@@ -41,6 +41,7 @@ public class SemanticTokensHandlerTest {
     private static final int T_OP_ASSIGN = 30;
     private static final int T_OP_VARARGS = 31;
     private static final int T_PLACEMENT_TARGET = 40;
+    private static final int T_PUNCTUATION = 41;
 
     // ===== Legend Tests =====
 
@@ -49,11 +50,11 @@ public class SemanticTokensHandlerTest {
     class LegendTests {
 
         @Test
-        @DisplayName("Legend has 41 token types")
-        void testLegendHas41TokenTypes() {
+        @DisplayName("Legend has 42 token types")
+        void testLegendHas42TokenTypes() {
             SemanticTokensLegend legend = SemanticTokensHandler.LEGEND;
             assertNotNull(legend);
-            assertEquals(41, legend.getTokenTypes().size());
+            assertEquals(42, legend.getTokenTypes().size());
         }
 
         @Test
@@ -355,6 +356,31 @@ public class SemanticTokensHandlerTest {
                 "file:///test.tyr", "/tmp", "(a)[b]{c}");
             // Only the three identifiers are tokenized; brackets are skipped
             assertEquals(3 * 5, tokens.getData().size());
+        }
+
+        @Test
+        @DisplayName("Comma and semicolon are punctuation tokens")
+        void testPunctuation() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "a, b;");
+            var data = tokens.getData();
+            assertEquals(4 * 5, data.size());
+            assertEquals(T_VARIABLE, data.get(3));       // a
+            assertEquals(T_PUNCTUATION, data.get(8));    // ,
+            assertEquals(T_VARIABLE, data.get(13));      // b
+            assertEquals(T_PUNCTUATION, data.get(18));   // ;
+        }
+
+        @Test
+        @DisplayName("Punctuation breaks up operator groups")
+        void testPunctuationBreaksOperatorGroup() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "a++;");
+            var data = tokens.getData();
+            assertEquals(3 * 5, data.size());
+            assertEquals(T_VARIABLE, data.get(3));       // a
+            assertEquals(T_OPERATOR, data.get(8));       // ++
+            assertEquals(T_PUNCTUATION, data.get(13));   // ;
         }
 
         @Test

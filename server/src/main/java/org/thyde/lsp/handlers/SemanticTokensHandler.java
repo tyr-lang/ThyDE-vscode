@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  */
 public class SemanticTokensHandler {
 
-    // ===== Token types (41 total) =====
+    // ===== Token types (42 total) =====
     public static final List<String> TOKEN_TYPES = List.of(
         "variable",           // 0
         "function",           // 1
@@ -69,7 +69,8 @@ public class SemanticTokensHandler {
         "test.pass",          // 37: test passed (green)
         "test.skip",          // 38: test skipped (yellow)
         "test.fail",          // 39: test failed (red)
-        "placementTarget"     // 40: target of ':=' placement (grammar: placement = ID PLACE)
+        "placementTarget",    // 40: target of ':=' placement (grammar: placement = ID PLACE)
+        "punctuation"         // 41: , and ; (faded towards background)
     );
 
     public static final List<String> TOKEN_MODIFIERS = List.of(
@@ -120,6 +121,7 @@ public class SemanticTokensHandler {
     public static final int T_TEST_SKIP = 38;
     public static final int T_TEST_FAIL = 39;
     public static final int T_PLACEMENT_TARGET = 40;
+    public static final int T_PUNCTUATION = 41;
 
     private static final int MOD_DECLARATION = 0;
 
@@ -742,10 +744,23 @@ public class SemanticTokensHandler {
                     continue;
                 }
 
-                // General operators
+                // General operators. Brackets () [] {} are not operator chars,
+                // so they are skipped here and receive no semantic token.
                 if (isOperatorChar(line.charAt(pos))) {
+                    char c = line.charAt(pos);
+                    if (c == ',' || c == ';') {
+                        // Punctuation gets its own token type so the client can
+                        // fade it towards the background; it also breaks up
+                        // operator groups (e.g. "++;" -> "++" + ";")
+                        tokens.add(new SemanticTokenInfo(lineNo, pos, 1, T_PUNCTUATION, 0));
+                        pos++;
+                        prevWasDot = false;
+                        prevWasDef = false;
+                        continue;
+                    }
                     int start = pos;
-                    while (pos < len && isOperatorChar(line.charAt(pos))) {
+                    while (pos < len && isOperatorChar(line.charAt(pos))
+                            && line.charAt(pos) != ',' && line.charAt(pos) != ';') {
                         pos++;
                     }
                     int tokenType = prevWasDef ? T_OP_DEFINITION : T_OPERATOR;

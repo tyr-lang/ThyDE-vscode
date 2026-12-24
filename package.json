@@ -56,9 +56,13 @@
             "path": "./syntaxes/tyr.tmLanguage.json"
         }],
         "themes": [{
-            "label": "ThyDE Dark",
+            "label": "ThyDE dark",
             "uiTheme": "vs-dark",
             "path": "./themes/thyde-dark-color-theme.json"
+        }, {
+            "label": "ThyDE debug",
+            "uiTheme": "vs-dark",
+            "path": "./themes/thyde-debug-color-theme.json"
         }],
         "configuration": {
             "title": "ThyDE",

@@ -1,56 +1,62 @@
 {
-    "name": "ThyDE Dark",
+    "name": "ThyDE dark",
     "type": "dark",
     "colors": {
-        "editor.background": "#1E1E1E",
-        "editor.foreground": "#D4D4D4"
+        "editor.background": "#202020",
+        "editor.foreground": "#FFFFFF",
+        "editorBracketHighlighting1": "#B5B5B5",
+        "editorBracketHighlighting2": "#B5B5B5",
+        "editorBracketHighlighting3": "#B5B5B5",
+        "editorBracketHighlighting4": "#B5B5B5",
+        "editorBracketHighlighting5": "#B5B5B5",
+        "editorBracketHighlighting6": "#B5B5B5"
     },
     "tokenColors": [
         {
             "scope": "comment",
-            "settings": { "foreground": "#6A9955" }
+            "settings": { "foreground": "#6B7668" }
         },
         {
             "scope": "string",
-            "settings": { "foreground": "#CE9178" }
+            "settings": { "foreground": "#6A9955" }
         },
         {
             "scope": "constant.numeric",
-            "settings": { "foreground": "#B5CEA8" }
+            "settings": { "foreground": "#4E9E8E" }
         },
         {
             "scope": "keyword",
-            "settings": { "foreground": "#569CD6" }
+            "settings": { "foreground": "#C77B3C" }
         },
         {
             "scope": "entity.name.type",
-            "settings": { "foreground": "#4EC9B0" }
+            "settings": { "foreground": "#569CD6" }
         },
         {
             "scope": "entity.name.function",
-            "settings": { "foreground": "#DCDCAA" }
+            "settings": { "foreground": "#D9B36C" }
         },
         {
             "scope": "variable",
-            "settings": { "foreground": "#9CDCFE" }
+            "settings": { "foreground": "#C9C9C9" }
         }
     ],
     "semanticTokenColors": {
-        "variable": "#9CDCFE",
-        "function": "#DCDCAA",
-        "method": "#FFD700",
-        "class": "#4EC9B0",
-        "interface": "#4EC9B0",
-        "enum": "#4EC9B0",
-        "enumMember": "#B5CEA8",
-        "parameter": "#9CDCFE",
-        "property": "#9CDCFE",
-        "namespace": "#4EC9B0",
-        "type": "#C586C0",
-        "keyword": "#569CD6",
-        "comment": "#6A9955",
-        "string": "#CE9178",
-        "number": "#B5CEA8",
-        "operator": "#D4D4D4"
+        "variable": "#C9C9C9",
+        "function": "#D9B36C",
+        "method": "#D9B36C",
+        "class": "#569CD6",
+        "interface": "#569CD6",
+        "enum": "#569CD6",
+        "enumMember": "#569CD6",
+        "parameter": "#C9C9C9",
+        "property": "#C9C9C9",
+        "namespace": "#569CD6",
+        "type": "#569CD6",
+        "keyword": "#C77B3C",
+        "comment": "#6B7668",
+        "string": "#6A9955",
+        "number": "#4E9E8E",
+        "operator": "#A6A6A6"
     }
 }
