@@ -193,12 +193,13 @@ public class SemanticTokensIntegrationTest {
             assertNotNull(tokens);
             assertFalse(tokens.getData().isEmpty());
 
-            // All keywords should have token types in the keyword range (11-23)
+            // All keywords should have token types in the keyword range (11-23),
+            // except true/false which are bool literals (44)
             var data = tokens.getData();
             for (int i = 0; i < data.size(); i += 5) {
                 int tokenType = data.get(i + 3);
-                assertTrue(tokenType >= 11 && tokenType <= 23,
-                    "Keyword at position " + i + " should have token type in range 11-23, got " + tokenType);
+                assertTrue((tokenType >= 11 && tokenType <= 23) || tokenType == 44,
+                    "Keyword at position " + i + " should have a keyword token type, got " + tokenType);
             }
         }
 

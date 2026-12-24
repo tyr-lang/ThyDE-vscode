@@ -14,49 +14,50 @@
     "tokenColors": [
         {
             "scope": "comment",
-            "settings": { "foreground": "#6B7668" }
+            "settings": { "foreground": "#73806C" }
         },
         {
             "scope": "string",
-            "settings": { "foreground": "#6A9955" }
+            "settings": { "foreground": "#68A653" }
         },
         {
             "scope": "constant.numeric",
-            "settings": { "foreground": "#4E9E8E" }
+            "settings": { "foreground": "#70CCBD" }
         },
         {
             "scope": "keyword",
-            "settings": { "foreground": "#C77B3C" }
+            "settings": { "foreground": "#F38516" }
         },
         {
             "scope": "entity.name.type",
-            "settings": { "foreground": "#569CD6" }
+            "settings": { "foreground": "#956BB3" }
         },
         {
             "scope": "entity.name.function",
-            "settings": { "foreground": "#D9B36C" }
+            "settings": { "foreground": "#F3E9AE" }
         },
         {
             "scope": "variable",
-            "settings": { "foreground": "#C9C9C9" }
+            "settings": { "foreground": "#BDBDBD" }
         }
     ],
     "semanticTokenColors": {
-        "variable": "#C9C9C9",
-        "function": "#D9B36C",
-        "method": "#D9B36C",
-        "class": "#569CD6",
-        "interface": "#569CD6",
-        "enum": "#569CD6",
-        "enumMember": "#569CD6",
-        "parameter": "#C9C9C9",
-        "property": "#C9C9C9",
-        "namespace": "#569CD6",
-        "type": "#569CD6",
-        "keyword": "#C77B3C",
-        "comment": "#6B7668",
-        "string": "#6A9955",
-        "number": "#4E9E8E",
-        "operator": "#A6A6A6"
+        "variable": "#BDBDBD",
+        "function": "#F3E9AE",
+        "method": "#F3E8A2",
+        "class": "#956BB3",
+        "interface": "#956BB3",
+        "enum": "#956BB3",
+        "enumMember": "#956BB3",
+        "parameter": "#6291B3",
+        "property": "#7CBABF",
+        "placementTarget": "#7CBABF",
+        "namespace": "#956BB3",
+        "type": "#956BB3",
+        "keyword": "#F38516",
+        "comment": "#73806C",
+        "string": "#68A653",
+        "number": "#70CCBD",
+        "operator": "#8FABBF"
     }
 }

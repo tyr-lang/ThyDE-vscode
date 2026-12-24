@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  */
 public class SemanticTokensHandler {
 
-    // ===== Token types (42 total) =====
+    // ===== Token types (45 total) =====
     public static final List<String> TOKEN_TYPES = List.of(
         "variable",           // 0
         "function",           // 1
@@ -70,7 +70,10 @@ public class SemanticTokensHandler {
         "test.skip",          // 38: test skipped (yellow)
         "test.fail",          // 39: test failed (red)
         "placementTarget",    // 40: target of ':=' placement (grammar: placement = ID PLACE)
-        "punctuation"         // 41: , and ; (faded towards background)
+        "punctuation",        // 41: , and ; (faded towards background)
+        "bracket",            // 42: ( ) [ ] { } (client may leave these to VS Code)
+        "number.suffix",      // 43: numeric literal type suffix (u8, i32, L, f, ...)
+        "keyword.bool"        // 44: true, false (boolean literals; null stays keyword.literal)
     );
 
     public static final List<String> TOKEN_MODIFIERS = List.of(
@@ -122,6 +125,9 @@ public class SemanticTokensHandler {
     public static final int T_TEST_FAIL = 39;
     public static final int T_PLACEMENT_TARGET = 40;
     public static final int T_PUNCTUATION = 41;
+    public static final int T_BRACKET = 42;
+    public static final int T_NUMBER_SUFFIX = 43;
+    private static final int T_KW_BOOL = 44;
 
     private static final int MOD_DECLARATION = 0;
 
@@ -138,8 +144,9 @@ public class SemanticTokensHandler {
                                       "try", "catch", "finally", "throw",
                                       "return", "break", "continue"})
             KEYWORD_TYPES.put(w, T_KW_CONTROL);
-        for (String w : new String[]{"true", "false", "null"})
-            KEYWORD_TYPES.put(w, T_KW_LITERAL);
+        KEYWORD_TYPES.put("null", T_KW_LITERAL);
+        for (String w : new String[]{"true", "false"})
+            KEYWORD_TYPES.put(w, T_KW_BOOL);
         KEYWORD_TYPES.put("def", T_KW_DEF);
         KEYWORD_TYPES.put("new", T_KW_NEW);
         KEYWORD_TYPES.put("delete", T_KW_DELETE);
@@ -153,6 +160,15 @@ public class SemanticTokensHandler {
     );
 
     private static final Set<String> ALL_KEYWORDS = KEYWORD_TYPES.keySet();
+
+    // Keywords that introduce a declaration (variable, function, type, ...).
+    // Deliberately smaller than ALL_KEYWORDS: after control keywords like
+    // 'return' an identifier is a use, not a declaration.
+    private static final Set<String> DECLARATION_KEYWORDS = Set.of(
+        "var", "val", "let",
+        "def",
+        "type", "class", "interface", "enum", "property"
+    );
 
     // ===== Patterns =====
     private static final Pattern ID_PATTERN = Pattern.compile("[a-zA-Z_][a-zA-Z0-9_]*|`[^`]+`");
@@ -175,6 +191,11 @@ public class SemanticTokensHandler {
     );
 
     private static final Pattern DOC_TAG_PATTERN = Pattern.compile("@([a-zA-Z][a-zA-Z0-9]*)");
+
+    // Trailing type suffix of a numeric literal. Hex literals may only carry
+    // i/L/U/u suffixes — a trailing 'f' is a hex digit (0xff), not a float suffix.
+    private static final Pattern NUMBER_SUFFIX_PATTERN = Pattern.compile("(i[0-9]*|L|U|u[0-9]*|f[0-9]*)$");
+    private static final Pattern HEX_NUMBER_SUFFIX_PATTERN = Pattern.compile("(i[0-9]*|L|U|u[0-9]*)$");
 
     // ===== AAST Region for precise classification =====
     private static class Region {
@@ -501,18 +522,41 @@ public class SemanticTokensHandler {
                                   Map<String, Integer> testStatuses) {
         boolean inMultiLineComment = false;
         boolean inDocComment = false;
+        boolean inTripleQuotedString = false;
 
         boolean prevWasDot = false;
         boolean prevWasDef = false;
+        // True once a declaration (identifier/operator with declaration
+        // modifier) was seen on the current line. Makes '=' a definition
+        // operator (var r = ..., parameter defaults) instead of assignment.
+        boolean lineHasDeclaration = false;
 
         for (int lineNo = 0; lineNo < lines.length; lineNo++) {
             String line = lines[lineNo];
             if (line == null || line.isEmpty()) continue;
 
+            lineHasDeclaration = false;
             int pos = 0;
             int len = line.length();
 
             while (pos < len) {
+                if (inTripleQuotedString) {
+                    // Multi-line triple-quoted string: everything up to the
+                    // closing '"""' (possibly on a later line) is string content.
+                    int endIdx = line.indexOf("\"\"\"", pos);
+                    if (endIdx >= 0) {
+                        tokens.add(new SemanticTokenInfo(lineNo, pos, endIdx + 3 - pos, T_STRING, 0));
+                        pos = endIdx + 3;
+                        inTripleQuotedString = false;
+                    } else {
+                        tokens.add(new SemanticTokenInfo(lineNo, pos, len - pos, T_STRING, 0));
+                        pos = len;
+                    }
+                    prevWasDot = false;
+                    prevWasDef = false;
+                    continue;
+                }
+
                 if (inMultiLineComment || inDocComment) {
                     int endIdx = line.indexOf("*/", pos);
                     int tokenType = inDocComment ? T_COMMENT_DOC : T_COMMENT;
@@ -580,6 +624,14 @@ public class SemanticTokensHandler {
                         prevWasDot = false;
                         prevWasDef = false;
                         continue;
+                    } else {
+                        // The closing '"""' is on a later line.
+                        tokens.add(new SemanticTokenInfo(lineNo, pos, remaining, T_STRING, 0));
+                        pos = len;
+                        inTripleQuotedString = true;
+                        prevWasDot = false;
+                        prevWasDef = false;
+                        continue;
                     }
                 }
 
@@ -607,12 +659,38 @@ public class SemanticTokensHandler {
                     }
                 }
 
+                // After 'def', an operator definition is the whole operator
+                // (maximal munch): 'def <:=' defines the three-character
+                // operator '<:=' — not '<:' followed by '='. Same for
+                // 'def <:<', 'def ..', 'def :=', ...
+                if (prevWasDef && isOperatorChar(line.charAt(pos))) {
+                    int start = pos;
+                    while (pos < len && isOperatorChar(line.charAt(pos))
+                            && line.charAt(pos) != ',' && line.charAt(pos) != ';') {
+                        pos++;
+                    }
+                    tokens.add(new SemanticTokenInfo(lineNo, start, pos - start, T_OP_DEFINITION, 0));
+                    prevWasDot = false;
+                    prevWasDef = false;
+                    continue;
+                }
+
                 // Special operators — classified by lexer token kind, not AAST regions
                 if (rest.startsWith(":=")) {
                     int tokenType = prevWasDef ? T_OP_DEFINITION : T_OP_PLACEMENT;
                     int modifiers = prevWasDef ? 0 : (1 << MOD_DECLARATION);
                     tokens.add(new SemanticTokenInfo(lineNo, pos, 2, tokenType, modifiers));
+                    if (modifiers != 0) lineHasDeclaration = true;
                     pos += 2;
+                    prevWasDot = false;
+                    prevWasDef = false;
+                    continue;
+                }
+                if (rest.startsWith("<:=")) {
+                    // '<:=' is a single three-character operator (assignability
+                    // check, e.g. 'x <:= T') — not '<:' followed by '='.
+                    tokens.add(new SemanticTokenInfo(lineNo, pos, 3, T_OP_EXTENDS, 0));
+                    pos += 3;
                     prevWasDot = false;
                     prevWasDef = false;
                     continue;
@@ -654,7 +732,9 @@ public class SemanticTokensHandler {
 
                 // Single '=' is assignment
                 if (rest.startsWith("=") && !rest.startsWith("==") && !rest.startsWith("=>")) {
-                    int tokenType = prevWasDef ? T_OP_DEFINITION : T_OP_ASSIGN;
+                    // '=' is a definition operator in declaration context
+                    // (var r = ..., parameter defaults), a plain assignment otherwise
+                    int tokenType = (prevWasDef || lineHasDeclaration) ? T_OP_DEFINITION : T_OP_ASSIGN;
                     tokens.add(new SemanticTokenInfo(lineNo, pos, 1, tokenType, 0));
                     pos += 1;
                     prevWasDot = false;
@@ -692,6 +772,7 @@ public class SemanticTokensHandler {
                         }
 
                         tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, tokenType, modifiers));
+                        if (modifiers != 0) lineHasDeclaration = true;
                         if (id.equals("def")) {
                             prevWasDef = true;
                         } else {
@@ -703,14 +784,31 @@ public class SemanticTokensHandler {
                         // not a parameter — classify it before consulting AAST regions.
                         if (isFollowedByPlace(lines, lineNo, pos + tokenLen)) {
                             tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, T_PLACEMENT_TARGET, 1 << MOD_DECLARATION));
+                            lineHasDeclaration = true;
+                        } else if (isPreviousTokenPlacement(line, pos) && isFollowedByAs(line, pos + tokenLen)) {
+                            // Parameter definition in a placement
+                            // ('target := name : Type = default'): the identifier
+                            // after ':=' that introduces a type ascription is the
+                            // actual definition, not a use of the placement target.
+                            tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, T_PARAMETER, 1 << MOD_DECLARATION));
+                            lineHasDeclaration = true;
+                        } else if (!prevWasDef && isFunctionCall(line, pos, id)) {
+                            // Call target (foo(...), char(...)): function use color,
+                            // never a declaration. Same identifier always looks the
+                            // same regardless of surrounding context.
+                            tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, T_FUNCTION, 0));
                         } else {
                             Region region = findRegion(regions, lineNo, pos);
                             if (region != null) {
-                                tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, region.tokenType, region.modifiers));
+                                int mods = region.modifiers;
+                                if (isDeclarationContext(line, pos)) mods |= (1 << MOD_DECLARATION);
+                                tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, region.tokenType, mods));
+                                if (mods != 0) lineHasDeclaration = true;
                             } else {
-                                int tokenType = T_VARIABLE;
+                                int tokenType = prevWasDef ? T_FUNCTION : T_VARIABLE;
                                 int modifiers = isDeclarationContext(line, pos) ? (1 << MOD_DECLARATION) : 0;
                                 tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, tokenType, modifiers));
+                                if (modifiers != 0) lineHasDeclaration = true;
                             }
                         }
                         prevWasDot = false;
@@ -723,29 +821,36 @@ public class SemanticTokensHandler {
                     continue;
                 }
 
-                // Numbers
-                Matcher floatMatcher = FLOAT_PATTERN.matcher(rest);
-                if (floatMatcher.lookingAt()) {
-                    int tokenLen = floatMatcher.end();
-                    tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, T_NUMBER, 0));
-                    pos += tokenLen;
-                    prevWasDot = false;
-                    prevWasDef = false;
-                    continue;
-                }
-
+                // Numbers — take the longest of int/float match (the float
+                // pattern alone would cut hex literals like 0x1fu8 down to '0'),
+                // then split off a trailing type suffix (u8, i32, L, f, ...)
+                // as its own token so the client can fade it towards background.
                 Matcher intMatcher = INTEGER_PATTERN.matcher(rest);
-                if (intMatcher.lookingAt()) {
-                    int tokenLen = intMatcher.end();
-                    tokens.add(new SemanticTokenInfo(lineNo, pos, tokenLen, T_NUMBER, 0));
+                Matcher floatMatcher = FLOAT_PATTERN.matcher(rest);
+                int intLen = intMatcher.lookingAt() ? intMatcher.end() : 0;
+                int floatLen = floatMatcher.lookingAt() ? floatMatcher.end() : 0;
+                int tokenLen = Math.max(intLen, floatLen);
+                if (tokenLen > 0) {
+                    addNumberTokens(rest.substring(0, tokenLen), lineNo, pos, tokens);
                     pos += tokenLen;
                     prevWasDot = false;
                     prevWasDef = false;
                     continue;
                 }
 
-                // General operators. Brackets () [] {} are not operator chars,
-                // so they are skipped here and receive no semantic token.
+                // Brackets get their own token type so no character is left
+                // uncolored; the client decides whether to paint them
+                // (neutral grey in 'ThyDE dark') or leave them to VS Code's
+                // bracket pair rainbow coloring (debug and other themes).
+                if (isBracket(line.charAt(pos))) {
+                    tokens.add(new SemanticTokenInfo(lineNo, pos, 1, T_BRACKET, 0));
+                    pos++;
+                    prevWasDot = false;
+                    prevWasDef = false;
+                    continue;
+                }
+
+                // General operators
                 if (isOperatorChar(line.charAt(pos))) {
                     char c = line.charAt(pos);
                     if (c == ',' || c == ';') {
@@ -766,6 +871,7 @@ public class SemanticTokensHandler {
                     int tokenType = prevWasDef ? T_OP_DEFINITION : T_OPERATOR;
                     int modifiers = prevWasDef ? 0 : (isDeclarationContext(line, start) ? (1 << MOD_DECLARATION) : 0);
                     tokens.add(new SemanticTokenInfo(lineNo, start, pos - start, tokenType, modifiers));
+                    if (modifiers != 0) lineHasDeclaration = true;
                     prevWasDot = false;
                     prevWasDef = false;
                     continue;
@@ -849,6 +955,23 @@ public class SemanticTokensHandler {
     }
 
     /**
+     * Check whether the identifier at pos is a call target: directly followed
+     * by '(' (whitespace allowed), and not preceded by 'new'/'delete' (those
+     * construct types, they are not calls).
+     */
+    private boolean isFunctionCall(String line, int pos, String id) {
+        int idx = pos + id.length();
+        while (idx < line.length() && Character.isWhitespace(line.charAt(idx))) {
+            idx++;
+        }
+        if (idx >= line.length() || line.charAt(idx) != '(') return false;
+        String before = line.substring(0, pos).trim();
+        if (before.isEmpty()) return true;
+        String lastWord = before.substring(before.lastIndexOf(' ') + 1);
+        return !lastWord.equals("new") && !lastWord.equals("delete");
+    }
+
+    /**
      * Check whether the identifier ending at startPos is immediately followed
      * by the placement operator ':=' (grammar: placement = ID PLACE).
      * Whitespace and a line break between identifier and ':=' are allowed.
@@ -871,6 +994,32 @@ public class SemanticTokensHandler {
             }
         }
         return false;
+    }
+
+    /**
+     * Check whether the token immediately before pos (skipping whitespace) is
+     * the placement operator ':='. Used to recognize parameter definitions in
+     * placements of the form 'target := name : Type = default'.
+     */
+    private boolean isPreviousTokenPlacement(String line, int pos) {
+        int idx = pos - 1;
+        while (idx >= 0 && Character.isWhitespace(line.charAt(idx))) {
+            idx--;
+        }
+        return idx >= 1 && line.charAt(idx) == '=' && line.charAt(idx - 1) == ':';
+    }
+
+    /**
+     * Check whether the identifier ending at startPos is followed by a single
+     * ':' (the 'as' type ascription), e.g. 'msg : String'. ':=' does not count.
+     */
+    private boolean isFollowedByAs(String line, int startPos) {
+        int idx = startPos;
+        while (idx < line.length() && Character.isWhitespace(line.charAt(idx))) {
+            idx++;
+        }
+        return idx < line.length() && line.charAt(idx) == ':'
+            && !line.startsWith(":=", idx);
     }
 
     /**
@@ -918,13 +1067,31 @@ public class SemanticTokensHandler {
         String before = line.substring(0, pos).trim();
         if (before.isEmpty()) return false;
         String lastWord = before.substring(before.lastIndexOf(' ') + 1);
-        return ALL_KEYWORDS.contains(lastWord) || lastWord.equals("def");
+        return DECLARATION_KEYWORDS.contains(lastWord);
+    }
+
+    /**
+     * Emit a numeric literal, splitting off a trailing type suffix
+     * (u8, i32, L, U, f, f32, ...) into its own token so the client can
+     * fade the suffix and keep the digits readable.
+     */
+    private void addNumberTokens(String text, int lineNo, int pos, List<SemanticTokenInfo> tokens) {
+        boolean hex = text.startsWith("0x");
+        Matcher m = (hex ? HEX_NUMBER_SUFFIX_PATTERN : NUMBER_SUFFIX_PATTERN).matcher(text);
+        if (m.find() && m.start() > 0) {
+            tokens.add(new SemanticTokenInfo(lineNo, pos, m.start(), T_NUMBER, 0));
+            tokens.add(new SemanticTokenInfo(lineNo, pos + m.start(), text.length() - m.start(), T_NUMBER_SUFFIX, 0));
+        } else {
+            tokens.add(new SemanticTokenInfo(lineNo, pos, text.length(), T_NUMBER, 0));
+        }
+    }
+
+    private boolean isBracket(char c) {
+        return "()[]{}".indexOf(c) >= 0;
     }
 
     private boolean isOperatorChar(char c) {
-        // Brackets () [] {} are deliberately excluded: they must not receive
-        // semantic tokens, so no decoration covers them and VS Code's bracket
-        // pair rainbow coloring shows through.
+        // Brackets () [] {} are handled separately (T_BRACKET), not as operators.
         return "!#$%&*+-/:<=>?@\\^|~.,;".indexOf(c) >= 0;
     }
 

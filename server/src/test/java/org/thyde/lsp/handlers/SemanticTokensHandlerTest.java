@@ -20,7 +20,9 @@ public class SemanticTokensHandlerTest {
 
     // Token type indices (must match SemanticTokensHandler)
     private static final int T_VARIABLE = 0;
+    private static final int T_FUNCTION = 1;
     private static final int T_CLASS = 3;
+    private static final int T_PARAMETER = 7;
     private static final int T_TYPE = 10;
     private static final int T_KW_STORAGE = 11;
     private static final int T_KW_TYPE_DECL = 12;
@@ -32,6 +34,7 @@ public class SemanticTokensHandlerTest {
     private static final int T_KW_DELETE = 18;
     private static final int T_KW_MEMBER = 19;
     private static final int T_KW_AS = 22;
+    private static final int T_KW_BOOL = 44;
     private static final int T_COMMENT = 24;
     private static final int T_STRING = 25;
     private static final int T_NUMBER = 26;
@@ -40,8 +43,11 @@ public class SemanticTokensHandlerTest {
     private static final int T_OP_EXTENDS = 29;
     private static final int T_OP_ASSIGN = 30;
     private static final int T_OP_VARARGS = 31;
+    private static final int T_OP_DEFINITION = 32;
     private static final int T_PLACEMENT_TARGET = 40;
     private static final int T_PUNCTUATION = 41;
+    private static final int T_BRACKET = 42;
+    private static final int T_NUMBER_SUFFIX = 43;
 
     // ===== Legend Tests =====
 
@@ -50,11 +56,11 @@ public class SemanticTokensHandlerTest {
     class LegendTests {
 
         @Test
-        @DisplayName("Legend has 42 token types")
-        void testLegendHas42TokenTypes() {
+        @DisplayName("Legend has 45 token types")
+        void testLegendHas45TokenTypes() {
             SemanticTokensLegend legend = SemanticTokensHandler.LEGEND;
             assertNotNull(legend);
-            assertEquals(42, legend.getTokenTypes().size());
+            assertEquals(45, legend.getTokenTypes().size());
         }
 
         @Test
@@ -101,9 +107,50 @@ public class SemanticTokensHandlerTest {
             SemanticTokens tokens = handler.computeSemanticTokens(
                 "file:///test.tyr", "/tmp", "msg := msg : String = \"dead code\"");
             var data = tokens.getData();
-            assertEquals(T_PLACEMENT_TARGET, data.get(3));  // first msg
+            assertEquals(T_PLACEMENT_TARGET, data.get(3));  // first msg: placement target
             assertEquals(T_OP_PLACEMENT, data.get(8));       // :=
-            assertEquals(T_VARIABLE, data.get(13));          // second msg is the parameter
+            assertEquals(T_PARAMETER, data.get(13));         // second msg: parameter definition
+            assertEquals(1, data.get(14) & 1);               // parameter carries declaration modifier
+        }
+
+        @Test
+        @DisplayName("Constructor placement: first ID is the placement target, second ID is the parameter definition")
+        void testConstructorPlacementParameter() {
+            String code = "private new(msg := msg : String = \"\");";
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", code);
+            var data = tokens.getData();
+
+            // Decode the delta-encoded tokens into absolute positions
+            List<int[]> decoded = new java.util.ArrayList<>();
+            int line = 0, start = 0;
+            for (int i = 0; i < data.size(); i += 5) {
+                line += data.get(i);
+                start = (data.get(i) == 0) ? start + data.get(i + 1) : data.get(i + 1);
+                decoded.add(new int[]{line, start, data.get(i + 2), data.get(i + 3), data.get(i + 4)});
+            }
+
+            int firstMsgCol = code.indexOf("msg");
+            int secondMsgCol = code.indexOf("msg", firstMsgCol + 1);
+
+            int[] firstMsg = findTokenAt(decoded, 0, firstMsgCol);
+            assertEquals(T_PLACEMENT_TARGET, firstMsg[3], "first msg must be the placement target");
+            assertEquals(1, firstMsg[4] & 1, "placement target carries declaration modifier");
+
+            int[] secondMsg = findTokenAt(decoded, 0, secondMsgCol);
+            assertEquals(T_PARAMETER, secondMsg[3], "second msg must be the parameter definition");
+            assertEquals(1, secondMsg[4] & 1, "parameter definition carries declaration modifier");
+        }
+
+        @Test
+        @DisplayName("Placement use without type ascription stays a variable use")
+        void testPlacementUseIsNotParameter() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "var y := foo");
+            var data = tokens.getData();
+            // var | y | := | foo — foo follows ':=' but has no ': Type'
+            assertEquals(T_VARIABLE, data.get(18));
+            assertEquals(0, data.get(19) & 1);
         }
 
         @Test
@@ -120,6 +167,207 @@ public class SemanticTokensHandlerTest {
         @DisplayName("Token types include placementTarget")
         void testPlacementTargetInLegend() {
             assertEquals("placementTarget", SemanticTokensHandler.TOKEN_TYPES.get(40));
+        }
+    }
+
+    // ===== Definition and Call Tests =====
+
+    @Nested
+    @DisplayName("Definition and Call Context")
+    class DefinitionCallTests {
+
+        @Test
+        @DisplayName("'var r = ...' declares r and '=' is a definition operator")
+        void testVarDefinition() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "var r = 5");
+            var data = tokens.getData();
+            // var, r, =, 5
+            assertEquals(4 * 5, data.size());
+            assertEquals(T_VARIABLE, data.get(8));          // r
+            assertEquals(1, data.get(9) & 1);               // r is a declaration
+            assertEquals(T_OP_DEFINITION, data.get(13));    // = in definition context
+        }
+
+        @Test
+        @DisplayName("'x = 5' is a plain assignment")
+        void testPlainAssignment() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "x = 5");
+            var data = tokens.getData();
+            assertEquals(T_VARIABLE, data.get(3));          // x
+            assertEquals(0, data.get(4) & 1);               // x is a use
+            assertEquals(T_OP_ASSIGN, data.get(8));         // = is assignment
+        }
+
+        @Test
+        @DisplayName("Call targets are functions with no declaration modifier")
+        void testCallTarget() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "var r = char(1)\nreturn char(2)");
+            var data = tokens.getData();
+            int functionTokens = 0;
+            for (int i = 0; i < data.size(); i += 5) {
+                if (data.get(i + 3) == T_FUNCTION) {
+                    functionTokens++;
+                    assertEquals(0, data.get(i + 4) & 1, "call target must not be a declaration");
+                }
+            }
+            // Both 'char' occurrences, independent of context
+            assertEquals(2, functionTokens);
+        }
+
+        @Test
+        @DisplayName("'new Foo()' does not classify Foo as a call")
+        void testNewIsNotCall() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "new Foo()");
+            var data = tokens.getData();
+            for (int i = 0; i < data.size(); i += 5) {
+                assertNotEquals(T_FUNCTION, data.get(i + 3));
+            }
+        }
+
+        @Test
+        @DisplayName("'def foo()' declares foo, not a call")
+        void testDefIsNotCall() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "def foo() = 5");
+            var data = tokens.getData();
+            // def, foo, (, ), =, 5
+            assertEquals(6 * 5, data.size());
+            assertEquals(T_FUNCTION, data.get(8));          // foo: function
+            assertEquals(1, data.get(9) & 1);               // foo is a declaration
+            assertEquals(T_BRACKET, data.get(13));          // (
+            assertEquals(T_BRACKET, data.get(18));          // )
+            assertEquals(T_OP_DEFINITION, data.get(23));    // = after definition
+        }
+    }
+
+    // ===== Number Suffix Tests =====
+
+    @Nested
+    @DisplayName("Number Type Suffixes")
+    class NumberSuffixTests {
+
+        @Test
+        @DisplayName("Type suffix is split into its own token")
+        void testNumberSuffixSplit() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "0x1fu8 42 3.14f");
+            var data = tokens.getData();
+            // 0x1f (number), u8 (suffix), 42 (number), 3.14 (number), f (suffix)
+            assertEquals(5 * 5, data.size());
+            assertEquals(T_NUMBER, data.get(3));
+            assertEquals(T_NUMBER_SUFFIX, data.get(8));
+            assertEquals(T_NUMBER, data.get(13));
+            assertEquals(T_NUMBER, data.get(18));
+            assertEquals(T_NUMBER_SUFFIX, data.get(23));
+        }
+
+        @Test
+        @DisplayName("Hex literal ending in f is not split (f is a hex digit)")
+        void testHexEndingInF() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "0xff");
+            var data = tokens.getData();
+            assertEquals(5, data.size());
+            assertEquals(T_NUMBER, data.get(3));
+        }
+
+        @Test
+        @DisplayName("Hex literal is matched in full, not cut to '0'")
+        void testHexLiteralFullMatch() {
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", "0x80u8");
+            var data = tokens.getData();
+            // 0x80 (number), u8 (suffix) — no identifier token may appear
+            assertEquals(2 * 5, data.size());
+            assertEquals(T_NUMBER, data.get(3));
+            assertEquals(T_NUMBER_SUFFIX, data.get(8));
+        }
+    }
+
+    // ===== Coverage Tests =====
+
+    @Nested
+    @DisplayName("Coverage — no uncolored characters")
+    class CoverageTests {
+
+        @Test
+        @DisplayName("Every non-whitespace character is covered by a token")
+        void testFullCoverage() {
+            String code = String.join("\n",
+                "public class Foo <: Bar[baz] {",
+                "    private var x : Iterator[int];",
+                "    public new(x := x : String = \"\")",
+                "    public delete {",
+                "        delete x",
+                "    }",
+                "    def foo(a: int) : bool = a == 0x1fu8",
+                "    // line comment",
+                "    /** doc @note tag */",
+                "    var s = \"str\" + 'c' + 42 + 3.14",
+                "    if (x != null) { return foo(1, 2) }",
+                "    var y := foo",
+                "}");
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", code);
+            String[] lines = code.split("\n", -1);
+            boolean[][] covered = new boolean[lines.length][];
+            for (int i = 0; i < lines.length; i++) {
+                covered[i] = new boolean[lines[i].length()];
+            }
+            var data = tokens.getData();
+            int line = 0, start = 0;
+            for (int i = 0; i < data.size(); i += 5) {
+                int dl = data.get(i);
+                line += dl;
+                start = (dl == 0) ? start + data.get(i + 1) : data.get(i + 1);
+                int len = data.get(i + 2);
+                for (int c = start; c < start + len; c++) {
+                    covered[line][c] = true;
+                }
+            }
+            StringBuilder uncovered = new StringBuilder();
+            for (int l = 0; l < lines.length; l++) {
+                for (int c = 0; c < lines[l].length(); c++) {
+                    if (!Character.isWhitespace(lines[l].charAt(c)) && !covered[l][c]) {
+                        uncovered.append(" line ").append(l).append(" col ").append(c)
+                            .append(" '").append(lines[l].charAt(c)).append("'");
+                    }
+                }
+            }
+            assertEquals("", uncovered.toString(), "Uncovered characters:" + uncovered);
+        }
+
+        @Test
+        @DisplayName("Multi-line triple-quoted strings: opening, content and closing lines are string tokens")
+        void testMultiLineTripleQuotedString() {
+            String code = "var s = \"\"\"\nmore stuff!\n\"\"\"";
+            SemanticTokens tokens = handler.computeSemanticTokens(
+                "file:///test.tyr", "/tmp", code);
+            var data = tokens.getData();
+
+            List<int[]> decoded = new java.util.ArrayList<>();
+            int line = 0, start = 0;
+            for (int i = 0; i < data.size(); i += 5) {
+                line += data.get(i);
+                start = (data.get(i) == 0) ? start + data.get(i + 1) : data.get(i + 1);
+                decoded.add(new int[]{line, start, data.get(i + 2), data.get(i + 3), data.get(i + 4)});
+            }
+
+            int[] opening = findTokenAt(decoded, 0, 8);
+            assertEquals(T_STRING, opening[3], "opening '\"\"\"' must be a string token");
+            assertEquals(3, opening[2]);
+
+            int[] content = findTokenAt(decoded, 1, 0);
+            assertEquals(T_STRING, content[3], "content line must be a string token");
+            assertEquals("more stuff!".length(), content[2]);
+
+            int[] closing = findTokenAt(decoded, 2, 0);
+            assertEquals(T_STRING, closing[3], "closing '\"\"\"' must be a string token");
+            assertEquals(3, closing[2]);
         }
     }
 
@@ -199,14 +447,14 @@ public class SemanticTokensHandlerTest {
         }
 
         @Test
-        @DisplayName("Literal keywords (true, false, null) are classified correctly")
+        @DisplayName("Literal keywords: true/false are bool literals (44), null is keyword.literal (15)")
         void testLiteralKeywords() {
             SemanticTokens tokens = handler.computeSemanticTokens(
                 "file:///test.tyr", "/tmp", "true false null");
             assertEquals(3 * 5, tokens.getData().size());
-            for (int i = 0; i < tokens.getData().size(); i += 5) {
-                assertEquals(T_KW_LITERAL, tokens.getData().get(i + 3));
-            }
+            assertEquals(T_KW_BOOL, tokens.getData().get(3));     // true
+            assertEquals(T_KW_BOOL, tokens.getData().get(8));     // false
+            assertEquals(T_KW_LITERAL, tokens.getData().get(13)); // null
         }
 
         @Test
@@ -350,12 +598,21 @@ public class SemanticTokensHandlerTest {
         }
 
         @Test
-        @DisplayName("Brackets () [] {} produce no tokens (VS Code bracket rainbow)")
-        void testBracketsExcluded() {
+        @DisplayName("Brackets () [] {} get bracket tokens")
+        void testBracketsTokenized() {
             SemanticTokens tokens = handler.computeSemanticTokens(
                 "file:///test.tyr", "/tmp", "(a)[b]{c}");
-            // Only the three identifiers are tokenized; brackets are skipped
-            assertEquals(3 * 5, tokens.getData().size());
+            var data = tokens.getData();
+            // ( a ) [ b ] { c } — 9 tokens; token k has its type at index k*5+3
+            assertEquals(9 * 5, data.size());
+            int[] expected = {
+                T_BRACKET, T_VARIABLE, T_BRACKET,
+                T_BRACKET, T_VARIABLE, T_BRACKET,
+                T_BRACKET, T_VARIABLE, T_BRACKET
+            };
+            for (int k = 0; k < expected.length; k++) {
+                assertEquals(expected[k], data.get(k * 5 + 3), "token " + k);
+            }
         }
 
         @Test
@@ -517,5 +774,50 @@ public class SemanticTokensHandlerTest {
             assertEquals(0, tokens.getData().size() % 5);
             assertTrue(tokens.getData().size() > 100, "Should produce many tokens");
         }
+    }
+
+    @Test
+    @DisplayName("'<:=' is one operator: definition after 'def', extends check in use")
+    void testMultiCharOperator() {
+        // 'def <:=' must be a single operator.definition token of length 3
+        SemanticTokens tokens = handler.computeSemanticTokens(
+            "file:///test.tyr", "/tmp", "def <:=");
+        var data = tokens.getData();
+        assertEquals(2 * 5, data.size());
+        assertEquals(3, data.get(7));               // length of '<:='
+        assertEquals(T_OP_DEFINITION, data.get(8));
+
+        // 'def <:<' must likewise be one token of length 3
+        tokens = handler.computeSemanticTokens("file:///test.tyr", "/tmp", "def <:<");
+        data = tokens.getData();
+        assertEquals(2 * 5, data.size());
+        assertEquals(3, data.get(7));
+        assertEquals(T_OP_DEFINITION, data.get(8));
+
+        // use: 'x <:= T' must be a single extends token of length 3
+        tokens = handler.computeSemanticTokens("file:///test.tyr", "/tmp", "x <:= T");
+        data = tokens.getData();
+        assertEquals(T_OP_EXTENDS, data.get(8));
+        assertEquals(3, data.get(7));
+
+        // 'x :<:= T': ':' is 'as', then '<:=' is one extends token
+        tokens = handler.computeSemanticTokens("file:///test.tyr", "/tmp", "x :<:= T");
+        data = tokens.getData();
+        assertEquals(T_KW_AS, data.get(8));         // ':'
+        assertEquals(T_OP_EXTENDS, data.get(13));   // '<:='
+        assertEquals(3, data.get(12));
+    }
+
+    /**
+     * Find the decoded token covering the given absolute position.
+     * Each entry is {line, startChar, length, tokenType, modifiers}.
+     */
+    private static int[] findTokenAt(List<int[]> decoded, int line, int startChar) {
+        for (int[] token : decoded) {
+            if (token[0] == line && token[1] <= startChar && startChar < token[1] + token[2]) {
+                return token;
+            }
+        }
+        return fail("No token at line " + line + " col " + startChar);
     }
 }

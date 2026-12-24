@@ -1,0 +1,19 @@
+with tyr.lang.container.SmallSet
+
+type T {
+  test "use" {
+    val s = new SmallSet[int, int.`==`]
+    s += 3
+    s += 3
+    var r = 1U == s.size()
+
+    s -= 3
+    r &= s.empty()
+
+    s -= 1
+    r &= s.empty()
+
+    delete s
+    r
+  }
+}

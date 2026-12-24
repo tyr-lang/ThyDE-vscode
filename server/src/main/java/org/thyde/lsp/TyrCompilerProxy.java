@@ -18,10 +18,53 @@ public class TyrCompilerProxy {
         } catch (IOException e) {
             System.err.println("[ERROR] Could not create temp directory: " + e.getMessage());
         }
+        // Resolve the default executable through the user's shell (see below)
+        tyrExecutable = resolveExecutable(tyrExecutable);
     }
 
     public static void setTyrExecutable(String path) {
-        tyrExecutable = path;
+        tyrExecutable = resolveExecutable(path);
+    }
+
+    /**
+     * Resolve a bare executable name (no '/') to an absolute path by asking the
+     * user's login/interactive shell. The language server is typically started
+     * by VS Code with an environment that does not contain the PATH
+     * customizations from shell rc files (~/.bashrc etc.), so a bare name like
+     * 'tyr' would not be resolvable there even though it works in the user's
+     * bash. Absolute paths and names containing a directory are used as-is.
+     * Falls back to the original name if resolution fails.
+     */
+    private static String resolveExecutable(String path) {
+        if (path == null || path.isEmpty() || path.contains("/")) {
+            return path;
+        }
+        String resolved = resolveViaShell(path);
+        if (resolved != null) {
+            System.err.println("[INFO] Resolved tyr executable '" + path + "' to " + resolved);
+            return resolved;
+        }
+        return path;
+    }
+
+    private static String resolveViaShell(String executable) {
+        try {
+            Process process = new ProcessBuilder(
+                "bash", "-l", "-i", "-c", "command -v \"$1\"", "_", executable)
+                .start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            process.waitFor();
+            // discard stderr (interactive bash may print job control warnings)
+            process.getErrorStream().close();
+            if (output.isEmpty()) {
+                return null;
+            }
+            // take the first line in case of unexpected extra output
+            return output.split("\\R")[0].trim();
+        } catch (Exception e) {
+            System.err.println("[WARN] Could not resolve '" + executable + "' via shell: " + e.getMessage());
+            return null;
+        }
     }
 
     public static String getTyrExecutable() {

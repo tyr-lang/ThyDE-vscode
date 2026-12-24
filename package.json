@@ -7,7 +7,7 @@
     },
     "private": true,
     "displayName": "ThyDE",
-    "version": "0.2.20",
+    "version": "0.2.21",
     "description": "Tyr Development Environment with Language Server",
     "engines": {
         "vscode": "^1.135.0"

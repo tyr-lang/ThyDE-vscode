@@ -5,6 +5,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.services.*;
+import org.thyde.lsp.TyrCompilerProxy;
 import org.thyde.lsp.handlers.*;
 
 import java.util.List;
@@ -41,6 +42,11 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
             Object autoExecute = options.get("autoExecuteTests");
             if (autoExecute instanceof Boolean) {
                 testHandler.setAutoExecute((Boolean) autoExecute);
+            }
+            Object compilerPath = options.get("compilerPath");
+            if (compilerPath instanceof String && !((String) compilerPath).isEmpty()) {
+                TyrCompilerProxy.setTyrExecutable((String) compilerPath);
+                System.err.println("[INFO] Tyr executable set to: " + TyrCompilerProxy.getTyrExecutable());
             }
         }
         System.err.println("[DEBUG] autoExecuteTests=" + testHandler.isAutoExecute());

@@ -8,7 +8,7 @@ let client: LanguageClient;
 let outputChannel: vscode.OutputChannel;
 
 // Token type indices matching SemanticTokensHandler.TOKEN_TYPES
-const TOKEN_TYPE_COUNT = 42;
+const TOKEN_TYPE_COUNT = 45;
 
 // Modifier bit 0 = declaration (set by server for definitions)
 const MOD_DECLARATION = 1;
@@ -45,6 +45,7 @@ const CATEGORY_TIERS: Array<{ from: number; to: number; tier: number }> = [
     { from: 3, to: 5, tier: 1 },    // class/interface/enum
     { from: 9, to: 10, tier: 1 },   // namespace/type
     { from: 25, to: 26, tier: 1 },  // string/number
+    { from: 44, to: 44, tier: 1 },  // keyword.bool (true/false, like numbers)
     { from: 0, to: 0, tier: 2 },    // variable
     { from: 6, to: 8, tier: 2 },    // enumMember/parameter/property
     { from: 40, to: 40, tier: 2 },  // placementTarget
@@ -55,97 +56,124 @@ const CATEGORY_TIERS: Array<{ from: number; to: number; tier: number }> = [
 ];
 
 // Fixed harmonious palette for the 'ThyDE dark' color theme.
-// Background #202020, foreground #FFFFFF. Deliberately limited palette:
-// dark orange keywords, soft gold functions, blue types/special identifiers,
-// green-to-teal literals, grey-green comments, neutral variables/operators.
-// Declaration variants are more intense than uses; test statuses are vivid.
+// Background #202020, foreground #FFFFFF. Family hues: an orange keyword
+// family with no brown (all keyword oranges are vivid or light, never dark
+// orange) — 'def' is the center/plain orange (most common form), keywords in
+// bodies (control, storage) are light orange, and 'new'/'delete'/'deleteDef'
+// form a red-leaning gradient (destructor definition leaning most);
+// keyword.as (':') is a very light purple because its semantics is close to
+// types. Further families: function/method calls are light yellow, halfway
+// to white from their definition color (the previous dark yellow looked
+// brownish), purple types, light blue parameters and very light blue
+// operators, purple-leaning '<:' subtyping operator, green-to-teal numbers and
+// strings/chars; true/false use a teal close to the number color, null uses
+// intense orange from the keyword family,
+// grey-green comments, light grey variable uses — variable definitions are
+// blue, more intense than parameter definitions. Brackets get no decoration
+// at all; VS Code's bracket pair
+// coloring shows through. No near-white colors otherwise: everything is
+// either saturated or mid-bright, so uncolored text would be noticeable.
+// Every one of the 90 colors (45 uses +
+// 45 declarations) is pairwise distinct by at least 5% on one HSV channel
+// (hue >= 18 deg, or S/V >= 5 points) — verified by a generator script.
+// Exception: placementTarget (40) intentionally shares the field definition
+// (property, 8) color — a placement target is a field definition, and its
+// previous light blue was easily confused with the parameter color.
+// Declaration variants are more intense. number.suffix is the (brighter)
+// number color faded 2/3 into the background.
 const DARK_THEME_USE = [
-    '#C9C9C9', // 0 variable
-    '#D9B36C', // 1 function
-    '#D9B36C', // 2 method
-    '#569CD6', // 3 class
-    '#569CD6', // 4 interface
-    '#569CD6', // 5 enum
-    '#569CD6', // 6 enumMember
-    '#C9C9C9', // 7 parameter
-    '#C9C9C9', // 8 property
-    '#569CD6', // 9 namespace
-    '#569CD6', // 10 type
-    '#C77B3C', // 11 keyword.storage
-    '#C77B3C', // 12 keyword.typeDecl
-    '#C77B3C', // 13 keyword.visibility
-    '#C77B3C', // 14 keyword.control
-    '#6A9955', // 15 keyword.literal
-    '#C77B3C', // 16 keyword.def
-    '#C77B3C', // 17 keyword.new
-    '#C77B3C', // 18 keyword.delete
-    '#C77B3C', // 19 keyword.member
-    '#C77B3C', // 20 keyword.with
-    '#C77B3C', // 21 keyword.extern
-    '#C77B3C', // 22 keyword.as
-    '#C77B3C', // 23 keyword.test
-    '#6B7668', // 24 comment
-    '#6A9955', // 25 string
-    '#4E9E8E', // 26 number
-    '#A6A6A6', // 27 operator
-    '#A6A6A6', // 28 operator.placement
-    '#A6A6A6', // 29 operator.extends
-    '#A6A6A6', // 30 operator.assign
-    '#A6A6A6', // 31 operator.varargs
-    '#A6A6A6', // 32 operator.definition
-    '#C77B3C', // 33 keyword.deleteDef
-    '#98C48A', // 34 comment.tag
-    '#82A67C', // 35 comment.doc
-    '#9AA0A6', // 36 test.pending
-    '#4ADE80', // 37 test.pass
-    '#FBBF24', // 38 test.skip
-    '#FF5C5C', // 39 test.fail
-    '#569CD6', // 40 placementTarget
-    '#4A4A4A', // 41 punctuation (, ; faded towards background)
+    '#bdbdbd', // 0 variable
+    '#f3e9ae', // 1 function call (halfway to white from the definition color)
+    '#f3e8a2', // 2 method call (halfway to white from the definition color)
+    '#956bb3', // 3 class
+    '#8d59b3', // 4 interface
+    '#8647b3', // 5 enum
+    '#7e36b3', // 6 enumMember
+    '#6291b3', // 7 parameter (light blue)
+    '#7cbabf', // 8 property (light teal)
+    '#aa7acc', // 9 namespace
+    '#a266cc', // 10 type
+    '#f7ce6e', // 11 keyword.storage (light yellow-orange)
+    '#f0aa42', // 12 keyword.typeDecl (vivid orange)
+    '#f1d255', // 13 keyword.visibility (yellow-orange)
+    '#fbb76a', // 14 keyword.control (light orange — keywords in bodies)
+    '#d9822b', // 15 keyword.literal (null — intense orange from the keyword family)
+    '#f38516', // 16 keyword.def (center orange — most common form)
+    '#f6874c', // 17 keyword.new (red-leaning orange)
+    '#ff7a59', // 18 keyword.delete call (brighter and greyer than the delete definition)
+    '#e6ac19', // 19 keyword.member (golden orange)
+    '#f5b984', // 20 keyword.with (light orange)
+    '#f0d194', // 21 keyword.extern (very light orange-yellow)
+    '#d1aaf8', // 22 keyword.as (very light purple — semantics close to types)
+    '#e5d56c', // 23 keyword.test (light yellow)
+    '#73806c', // 24 comment
+    '#68a653', // 25 string
+    '#70ccbd', // 26 number (brighter)
+    '#8fabbf', // 27 operator (very light blue)
+    '#7ca3bf', // 28 operator.placement
+    '#9b69bf', // 29 operator.extends (purple lean — subtyping)
+    '#699bbf', // 30 operator.assign
+    '#5693bf', // 31 operator.varargs
+    '#a3c2d9', // 32 operator.definition (very light blue)
+    '#f15027', // 33 keyword.deleteDef (red-leaning — most of the keyword group)
+    '#6bb377', // 34 comment.tag
+    '#80a67c', // 35 comment.doc
+    '#8c8c8c', // 36 test.pending
+    '#39bf66', // 37 test.pass
+    '#e6d522', // 38 test.skip
+    '#d92121', // 39 test.fail
+    '#7cbabf', // 40 placementTarget (field definition color, same as property)
+    '#4c5459', // 41 punctuation (faded blue-grey)
+    '#a6a6a6', // 42 bracket (unused — brackets are not decorated, VS Code colors them)
+    '#3b5954', // 43 number.suffix (faded 2/3 into background)
+    '#7be0d3', // 44 keyword.bool (true/false — teal close to the number color)
 ];
 const DARK_THEME_DECL = [
-    '#FFFFFF', // 0 variable
-    '#F0C987', // 1 function
-    '#F0C987', // 2 method
-    '#82B8F0', // 3 class
-    '#82B8F0', // 4 interface
-    '#82B8F0', // 5 enum
-    '#82B8F0', // 6 enumMember
-    '#FFFFFF', // 7 parameter
-    '#FFFFFF', // 8 property
-    '#82B8F0', // 9 namespace
-    '#82B8F0', // 10 type
-    '#E59A56', // 11 keyword.storage
-    '#E59A56', // 12 keyword.typeDecl
-    '#E59A56', // 13 keyword.visibility
-    '#E59A56', // 14 keyword.control
-    '#8FC177', // 15 keyword.literal
-    '#E59A56', // 16 keyword.def
-    '#E59A56', // 17 keyword.new
-    '#E59A56', // 18 keyword.delete
-    '#E59A56', // 19 keyword.member
-    '#E59A56', // 20 keyword.with
-    '#E59A56', // 21 keyword.extern
-    '#E59A56', // 22 keyword.as
-    '#E59A56', // 23 keyword.test
-    '#6B7668', // 24 comment
-    '#8FC177', // 25 string
-    '#6FC0AC', // 26 number
-    '#D4D4D4', // 27 operator
-    '#D4D4D4', // 28 operator.placement
-    '#D4D4D4', // 29 operator.extends
-    '#D4D4D4', // 30 operator.assign
-    '#D4D4D4', // 31 operator.varargs
-    '#D4D4D4', // 32 operator.definition
-    '#E59A56', // 33 keyword.deleteDef
-    '#98C48A', // 34 comment.tag
-    '#82A67C', // 35 comment.doc
-    '#9AA0A6', // 36 test.pending
-    '#4ADE80', // 37 test.pass
-    '#FBBF24', // 38 test.skip
-    '#FF5C5C', // 39 test.fail
-    '#82B8F0', // 40 placementTarget
-    '#4A4A4A', // 41 punctuation
+    '#33aaff', // 0 variable declaration (blue, more intense than parameter definitions)
+    '#e6d35c', // 1 function
+    '#e6d045', // 2 method
+    '#b673e6', // 3 class
+    '#ac5ce6', // 4 interface
+    '#a345e6', // 5 enum
+    '#992ee6', // 6 enumMember
+    '#67b1e6', // 7 parameter
+    '#85e9f2', // 8 property
+    '#ca80ff', // 9 namespace
+    '#bf66ff', // 10 type
+    '#f4c734', // 11 keyword.storage
+    '#fbb956', // 12 keyword.typeDecl
+    '#fbde6a', // 13 keyword.visibility
+    '#ffc685', // 14 keyword.control
+    '#ff8000', // 15 keyword.literal
+    '#ff9429', // 16 keyword.def
+    '#ff9861', // 17 keyword.new
+    '#ff9980', // 18 keyword.delete call (brighter and greyer than the delete definition)
+    '#f2b10d', // 19 keyword.member
+    '#fcc99c', // 20 keyword.with
+    '#f7daa1', // 21 keyword.extern
+    '#cb88fc', // 22 keyword.as
+    '#f0e04c', // 23 keyword.test
+    '#95b386', // 24 comment
+    '#77d957', // 25 string
+    '#73ffe8', // 26 number
+    '#9dcff2', // 27 operator
+    '#85c5f2', // 28 operator.placement
+    '#a762d9', // 29 operator.extends
+    '#6dbbf2', // 30 operator.assign
+    '#55b1f2', // 31 operator.varargs
+    '#a6daff', // 32 operator.definition
+    '#fd613a', // 33 keyword.deleteDef
+    '#73e686', // 34 comment.tag
+    '#93d98d', // 35 comment.doc
+    '#a69595', // 36 test.pending
+    '#2bd965', // 37 test.pass
+    '#ffeb0d', // 38 test.skip
+    '#f20c0c', // 39 test.fail
+    '#85e9f2', // 40 placementTarget (field definition color, same as property)
+    '#566773', // 41 punctuation
+    '#bfacac', // 42 bracket (unused — brackets are not decorated, VS Code colors them)
+    '#40736a', // 43 number.suffix
+    '#59ffe3', // 44 keyword.bool
 ];
 
 function tierOf(i: number): number {
@@ -168,10 +196,13 @@ function getDecorationRenderOptions(): { use: vscode.DecorationRenderOptions[]; 
         .get<string>('colorTheme', '');
 
     if (themeLabel === 'ThyDE dark') {
-        return {
-            use: DARK_THEME_USE.map(color => ({ color })),
-            declaration: DARK_THEME_DECL.map(color => ({ color })),
-        };
+        const use: vscode.DecorationRenderOptions[] = DARK_THEME_USE.map(color => ({ color }));
+        const declaration: vscode.DecorationRenderOptions[] = DARK_THEME_DECL.map(color => ({ color }));
+        // Brackets are not decorated; VS Code's bracket pair coloring
+        // (grey in the 'ThyDE dark' theme) shows through instead.
+        use[42] = {};
+        declaration[42] = {};
+        return { use, declaration };
     }
 
     const kind = vscode.window.activeColorTheme.kind;
@@ -181,6 +212,14 @@ function getDecorationRenderOptions(): { use: vscode.DecorationRenderOptions[]; 
     const declColors: vscode.DecorationRenderOptions[] = [];
 
     for (let i = 0; i < TOKEN_TYPE_COUNT; i++) {
+        if (i === 42) {
+            // Brackets: no decoration, so VS Code's bracket pair rainbow
+            // coloring shows through (ThyDE dark paints them neutral grey
+            // via the fixed palette instead).
+            useColors.push({});
+            declColors.push({});
+            continue;
+        }
         const hue = (i * GOLDEN_ANGLE) % 360;
         const tier = tierOf(i);
         const useLight = isDark ? TIER_LIGHT_DARK[tier] : TIER_LIGHT_LIGHT[tier];
@@ -207,6 +246,11 @@ function getDecorationRenderOptions(): { use: vscode.DecorationRenderOptions[]; 
         useColors[i] = { color: isDark ? colors.dark : colors.light };
         declColors[i] = { color: isDark ? colors.dark : colors.light };
     }
+
+    // Placement targets use the field definition (property) color, as in the
+    // fixed 'ThyDE dark' palette — not their own generated rainbow color.
+    useColors[40] = useColors[8];
+    declColors[40] = declColors[8];
 
     return { use: useColors, declaration: declColors };
 }
@@ -240,7 +284,7 @@ export function activate(context: vscode.ExtensionContext) {
         context.extensionPath,
         serverConfig.get<string>('path', './server/thyde-lsp-server.jar')
     );
-    const compilerPath = compilerConfig.get<string>('path', 'tyr');
+    const compilerPath = resolveCompilerPath(compilerConfig.get<string>('path', 'tyr'));
     const compilerEnabled = compilerConfig.get<boolean>('enabled', true);
     const javaArgs = serverConfig.get<string[]>('javaArgs', ['-Dfile.encoding=UTF-8']);
     const autoExecuteTests = testConfig.get<boolean>('autoExecute', true);
@@ -471,6 +515,33 @@ function applyDecorationsToEditor(uri: string, useRanges: vscode.Range[][], decl
             }
         }
     }
+}
+
+/**
+ * Resolve a bare compiler executable name to an absolute path using the user's
+ * login/interactive shell. VS Code's own environment may lack the PATH
+ * customizations from shell rc files (~/.bashrc etc.), so a bare name like
+ * 'tyr' might not be spawnable even though it works in the user's bash.
+ */
+function resolveCompilerPath(compilerPath: string): string {
+    if (compilerPath.includes('/')) {
+        return compilerPath;
+    }
+    try {
+        const result = childProcess.spawnSync(
+            'bash', ['-l', '-i', '-c', 'command -v "$1"', '_', compilerPath],
+            { encoding: 'utf-8' }
+        );
+        if (result.status === 0 && result.stdout) {
+            const resolved = result.stdout.trim().split(/\r?\n/)[0].trim();
+            if (resolved) {
+                return resolved;
+            }
+        }
+    } catch {
+        // fall through and use the original name
+    }
+    return compilerPath;
 }
 
 function checkTyrCompiler(compilerPath: string, config: vscode.WorkspaceConfiguration) {

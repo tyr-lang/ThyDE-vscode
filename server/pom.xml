@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>org.thyde</groupId>
     <artifactId>thyde-lsp-server</artifactId>
-    <version>0.1.12</version>
+    <version>0.1.23</version>
     <packaging>jar</packaging>
 
     <properties>

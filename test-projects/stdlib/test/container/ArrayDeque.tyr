@@ -1,0 +1,160 @@
+with tyr.container.ArrayDeque
+with tyr.lang.container.range
+
+type ArrayDequeTest {
+  with tyr.io.System.out
+
+  test "stack" {
+    var xs = new ArrayDeque[String]
+    var r = xs.empty()
+
+    out - "empty: " - r.show() - "\n"
+
+    xs.push("")
+    xs.push("-")
+
+    r &= 2U == xs.size()
+    out - "push: " - r.show() - "\n"
+  
+    r &= "-" == xs.peek()
+    r &= "-" == xs.peek()
+    r &= "-" == xs.peek()
+    r &= 2U == xs.size()
+    out - "peek: " - r.show() - "\n"
+
+    r &= "-" == xs.pop()
+    out - "pop -: " - r.show() - "\n"
+
+    r &= "" == xs.pop()
+    out - "pop: " - r.show() - "\n"
+
+    r &= xs.empty()
+    out - "empty: " - r.show() - "\n"
+
+    delete xs
+    r
+  }
+
+  test "stack reverse" {
+    var xs = new ArrayDeque[String]
+    var r = xs.empty()
+
+    xs.pushFront("")
+    xs.pushFront("-")
+
+    r &= 2U == xs.size()
+  
+    r &= "-" == xs.peekFront()
+    r &= "-" == xs.peekFront()
+    r &= "-" == xs.peekFront()
+    r &= 2U == xs.size()
+
+    r &= "-" == xs.popFront()
+    r &= "" == xs.popFront()
+
+    r &= xs.empty()
+    delete xs
+    r
+  }
+
+  test "queue" {
+    var xs = new ArrayDeque[String]
+    var r = xs.empty()
+
+    xs.pushFront("")
+    xs.pushFront("-")
+
+    r &= 2U == xs.size()
+  
+    r &= "" == xs.peek()
+    r &= "-" == xs.peekFront()
+    r &= "-" == xs.peekFront()
+    r &= 2U == xs.size()
+
+    r &= "" == xs.pop()
+    r &= "-" == xs.pop()
+
+    r &= xs.empty()
+    delete xs
+    r
+  }
+
+  test "queue reverse" {
+    var xs = new ArrayDeque[int]
+    var r = xs.empty()
+
+    xs.push(0)
+    xs.push(1)
+
+    r &= 2U == xs.size()
+  
+    r &= 1 == xs.peek()
+    r &= 0 == xs.peekFront()
+
+    r &= 2U == xs.size()
+
+    r &= 0 == xs.popFront()
+    r &= 1 == xs.popFront()
+
+    r &= xs.empty()
+    delete xs
+    r
+  }
+
+  test "loop" {
+    var xs = new ArrayDeque[String]
+    var r = xs.empty()
+
+    range(0, 100).foreach i do {
+      xs.push("")
+    }
+
+    r &= 100U == xs.size()
+
+    range(0, 100).foreach i do {
+      r &= "" == xs.pop()
+    }
+    
+    r &= xs.empty()
+    delete xs
+    r
+  }
+
+  test "loop front" {
+    var xs = new ArrayDeque[String]
+    var r = xs.empty()
+
+    range(0, 100).foreach i do {
+      xs.pushFront("")
+    }
+
+    r &= 100U == xs.size()
+
+    range(0, 100).foreach i do {
+      r &= "" == xs.popFront()
+    }
+
+    r &= xs.empty()
+    delete xs
+    r
+  }
+
+  test "loop queue" {
+    var xs = new ArrayDeque[String]
+    var r = xs.empty()
+
+    range(0, 100).foreach i do {
+      xs.pushFront("")
+    }
+
+    r &= 100U == xs.size()
+
+    range(0, 100).foreach i do {
+      r &= "" == xs.pop()
+    }
+
+    r &= xs.empty()
+    delete xs
+    r
+  }
+}

@@ -1,0 +1,86 @@
+/**
+ * A block can be passed to cheaply abstract from function implementations.
+ * In functional programming, this would be a λ-expression.
+ * In contrast to functional programming, we care about efficiency and the
+ * quality of generated code.
+ * Therefore, we pass a block of computation in the front-end to an
+ * implementation and generate code at call-site.
+ * This strategy allows encapsulation on both sides.
+ * In constrost to passing of function pointers, this strategy cannot be applied
+ * to dynamically dispatching methods, as the called function implementation has
+ * to be known to the front-end.
+ * Likewise, dynamic linking cannot be combined with block-parameters.
+ * On the positive side, the generated code can be fully optimized.
+ *
+ * @note A block is constructed automatically on overload resolution.
+ *
+ * @note In case of dispatching methods, the static type of the argument decides
+ *       which implementation is taken. I.e. if an array is known to be an
+ *       array, efficient indexing based iteration can be created. Otherwise,
+ *       an iterator will be created. This behaviour is optimal in the sense
+ *       that a programmer cannot safely write better code. It relies on
+ *       overriding methods not blattantly violating their interface, which is
+ *       a general rule of inheritance.
+ *
+ * @note The dependent block parameters cannot be reflected as part of the
+ *       Blocks type atm.
+ *
+ * @note If a function taking a block would update a parameter of the block, 
+ *       then, that very function would take a BlockParameter.
+ *
+ * @note The evaluation of a function taking Blocks will evaluate each parameter
+ *       at most once, i.e. non-CT parameters will be stored in anonymous values.
+ *
+ * @note Block is essentially a CFG literal.
+ *
+ * @author Timm Felden
+ */
+public
+type Block[+T : Type[any] <: reflection.keepGenerics]
+  <: final, reflection.native, reflection.noVar {
+
+  /**
+   * Insertion at compile time into regular execution of a CFG.
+   *
+   * @note  This function cannot be inline, as it would make function bodys
+   *   using blocks unrealizable.
+   *
+   * @note  This function cannot be called implicit since this would result in
+   *   actual blocks getting automatically inserted into the caller's CFG.
+   *
+   * @note  This function has the CT property since it is CT-evaluated. It is
+   *   also treated by other mechanisms.
+   */
+  public type def eval(this : Block[T]) : T <: reflection.CT, reflection.native;
+}
+
+/**
+ * Block parameters are invariant in T. Hence, the shape in matching parameters
+ * with inferred type requires a marker type.
+ *
+ * @todo  could be replaced by an existantial type or some variable passed into
+ *   type inference.
+ *
+ * @author Timm Felden
+ */
+private interface ABlockParameter <: any, reflection.noVar;
+
+/**
+ * A block prameter can be constructed from the name of a local variable.
+ *
+ * @note  The name introduced by a generalized binder is a variable.
+ *
+ * @note  A BlockParameter is constructed automatically on overload resolution
+ *   iff the argument is a direct usage of a local variable.
+ *
+ * @note  Multiple blocks may depend on the same block parameter
+ *
+ * @note  The dependency on the block cannot be typed and should be tracked with
+ *   dedicated tooling instead. The type system is simply no place to track such
+ *   information efficiently.
+ *
+ * @author Timm Felden
+ */
+public
+type BlockParameter[T : Type[any]]
+      <: final, Ref[T], ABlockParameter, reflection.native, reflection.noVar;

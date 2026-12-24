@@ -1,0 +1,41 @@
+with tyr.lang.container.CharacterIterator
+with tyr.lang.container.UTF8Iterator
+with tyr.lang.container.Iterator
+
+type charConversions {
+  test "empty" {
+    let t = ""
+    var it = t.chars()
+    var bs = new UTF8Iterator(it)
+    var cs = new CharacterIterator(bs)
+
+    cs.sameElements[character.`==`](t.chars())
+  }
+
+  test "single" {
+    let t = "@"
+    var it = t.chars()
+    var bs = new UTF8Iterator(it)
+    var cs = new CharacterIterator(bs)
+
+    cs.sameElements[character.`==`](t.chars())
+  }
+
+  test "some text" {
+    let t = "some text"
+    var it = t.chars()
+    var bs = new UTF8Iterator(it)
+    var cs = new CharacterIterator(bs)
+
+    cs.sameElements[character.`==`](t.chars())
+  }
+
+  test "special" {
+    let t = "aö☢💩£ह𐍈"
+    var it = t.chars()
+    var bs = new UTF8Iterator(it)
+    var cs = new CharacterIterator(bs)
+
+    cs.sameElements[character.`==`](t.chars())
+  }
+}

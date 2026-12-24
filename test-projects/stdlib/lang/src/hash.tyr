@@ -1,0 +1,65 @@
+/**
+ * A hash code is a projection of a value v : T to a hash code. The projection
+ * must respect equivalence classes of an eqr.
+ *
+ * Furthermore, there are two rules originating from mutable state:
+ *
+ * - consistent: for any mutable value x : T, x.hash() returns identical values 
+ * irrespective of the number of invocations or modifications of x
+ * - total: an invocation of equals must terminate and return either true or false
+ *
+ * The latter two are also required by users of EQRs to provide a consistent
+ * behaviour.
+ *
+ * @note we do not use math syntax (i.e. ~), as this conflicts with common
+ * negation on integers.
+ *
+ * @note in contrast to other languages, a user is not expected to perform an
+ * identity check first. The identity check has to be performed by the EQR
+ * implementation if desired.
+ */
+public interface Hash[T : Type[any]] <: any, EQR[T] {
+  public class def hash(value : T) : hashCode;
+}
+
+public type hashCode := Unsigned[64];
+
+/**
+ * The minimal Hash i.e. bitcasting to hashCode.
+ *
+ * @note Using this hash for values larger than hashCode such as raw strings may
+ * not be a viable solution.
+ */
+public type IdentityHash[T : Type[any]] <: MinEQR[T], Hash[T] {
+  override type def hash(value : T) : hashCode = hashCode !! value;
+}
+
+/**
+ * This is the well known and massively criticised version of EQR from Java.
+ * The only reason to have it in Tyr is, that it is not as dangerous as in Java
+ * if it is not introduced by Object.
+ * Also, there are some natural applications to it, where it is actually
+ * possible to provide a correct implementation. In these scenarios, the type
+ * hierarchy below T should be sealed and all redefinitions of eq should be
+ * aware of each other.
+ *
+ * @note the hash code of null is 0 to be consistent with IdentityHash
+ *//* TODO blocker 0.9 (see InheritedEQR)
+interface InheritedHash[T : Class] <: Object, InheritedEQR[T] {
+  /**
+   * Dispatching implementation of eq. Dispatching is performed on this unless
+   * this is null. In that case dispathing is performed on v.
+   * /
+  def hashed(v : T) : hashCode;
+
+  /**
+   * Perform the required null-check.
+   * @todo Requires the type checker to realize that instances of T : Class are at least Objects
+   * /
+  type def hash(this : InheritedHash[T]) : hashCode {
+    if(null == this)
+      0
+    else
+      hashed()
+  }
+}*/

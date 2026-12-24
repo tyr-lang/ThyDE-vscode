@@ -1,0 +1,145 @@
+with container.StringReceiver
+with container.StringReceiverTarget
+
+/**
+ * A string is a sequence of human readable characters. A string shall behave
+ * like an Array[byte] of utf-8-endocding of these characters.
+ *
+ * @note eq shall be the identity on the bytes in this string
+ *
+ * @note hashed shall return the xor-folded projection of the bytes in this
+ *       string onto hashCode. I.e. if hashCode were 8 bytes long, every 8 bytes
+ *       shall be converted to a hashCode and all hashCodes shall be xored.
+ */
+public class String <: Object/* TODO blocker 0.9
+                , InheritedHash[String]
+                */, StringReceiverTarget, abstract {
+
+  /**
+   * @return the number of bytes required to represent this string in UTF-8.
+   */
+  public def size : container.size_t;
+
+  /**
+   * @return true if 0 == size()
+   */
+  public type def empty(this : String) : bool = 0U == size();
+
+  /**
+   * @return exactly size bytes representing this string as UTF-8 byte sequence.
+   *
+   * @note if the string is zero-terminated and the zero is considered part of
+   *       the string, it has to be taken into account when returning size
+   *
+   * @note Generally speaking, it is legal to return zero bytes in the middle of
+   *       a string. Nonetheless, some subclasses will not be able to do that.
+   */
+  public def bytes : container.Iterator[byte];
+
+  /**
+   * @return an iterator interpreting the bytes as UTF-8-encoded characters
+   */
+  public def chars : container.Iterator[character] =
+    new container.CharacterIterator(bytes())
+
+  override def insert(format : StringLiteral, sr : StringReceiver) : void {
+    chars().foreach c : character do { sr.put(c) }
+  }
+}
+
+/**
+ * Two strings are equal if
+ * - they are identical
+ * - they have the same length and all bytes are the same
+ *
+ * TODO 0.9 extend to HashedEQR
+ */
+public type StringEQR <: EQR[String] {
+
+  override
+  type def equals (left : String, right : String) : bool
+    = left == right || (
+      left.size() == right.size() && {
+        var rs = right.bytes()
+        var ls = left.bytes()
+        val r = ls.forall c : byte do (c == rs.next())
+        delete rs
+        delete ls
+        r
+      }
+    )
+}
+
+/**
+ * Literal strings that can be evaluated at CT. Be aware of null being a valid
+ * StringLiteral!
+ *
+ * @note to self: once I change literals forcing them to hold their value as
+ *   template argument, I would also need to insert an abstract base type like
+ *   SomeStringLiteral. This will be the case for all literal types that have
+ *   APIs that differ from their base type. The APIs should also be implemented
+ *   in these types.
+ */
+public
+class StringLiteral <: String, ProvidesSolidStringView, reflection.Literal,
+    reflection.CT, reflection.noVar, mem.eternal, mem.primordial, final {
+
+  private new <: reflection.native;
+
+  public val length : container.size_t;
+
+  /**
+   * @note allow tyr.io to access string literal data
+   */
+  private[tyr] val data : container.FlatArray[byte];
+
+  public def size : container.size_t = length;
+
+  public def bytes : container.Iterator[byte] =
+    new container.FlatArrayIterator[byte](data, length);
+
+  override def insert(format : StringLiteral, sr : StringReceiver) : void {
+    sr.put(this)
+  }
+
+  override def implicit : SolidStringView =
+    new SolidStringView(length, CRef[byte] !!
+      (data : container.FlatArray[byte]))
+
+  /**
+   * print the string to std out
+   *
+   * @note this operator will be removed eventually; likely after adding varargs
+   *
+   * @TODO 0.8 add a deprecation property so that this can be removed with 0.9;
+   *   it is now simply "with tyr.io.System.out" and "out - v";
+   */
+  public
+  type def !!(v : StringLiteral) : void
+                <: reflection.native, operator.postfix, operator.precedence[10];
+  
+  test "show" {
+    "show!\n"!!
+  }
+}
+
+public interface ProvidesSolidStringView <: String {
+  public def implicit : SolidStringView;
+}
+
+/**
+ * A String that is backed by a contiguous bytes of at least length bytes. It is
+ * not null terminated. This is basically an abstraction that allows efficient
+ * read-processing of strings.
+ */
+public type SolidStringView {
+
+  public val size : container.size_t;
+
+  public val data : CRef[byte];
+
+  public new (
+    size := length : container.size_t,
+    data := data : CRef[byte]
+  );
+}

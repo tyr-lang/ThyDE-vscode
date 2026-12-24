@@ -1,0 +1,12 @@
+*~
+
+# binary libraries and debug asts
+out.*.sg
+*.dot
+**/*.tl
+*.ll
+*.bc
+*.tests
+
+# Keep compiled AAST files: the semantic-token integration tests need them
+!out.aast.sg

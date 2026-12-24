@@ -42,3 +42,7 @@ coverage/
 # Temp files
 *.tmp
 *.temp
+
+# Documentation and grammar files are not tracked
+*.md
+*.g4
