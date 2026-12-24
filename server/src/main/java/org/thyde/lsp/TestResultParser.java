@@ -94,7 +94,7 @@ public class TestResultParser {
             }
             
         } catch (Exception e) {
-            System.err.println("[ERROR] Fehler beim Parsen der JUnit XML: " + e.getMessage());
+            System.err.println("[ERROR] Error parsing JUnit XML: " + e.getMessage());
         }
         
         return allTestCases;

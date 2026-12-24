@@ -55,42 +55,47 @@
             "scopeName": "source.tyr",
             "path": "./syntaxes/tyr.tmLanguage.json"
         }],
+        "themes": [{
+            "label": "ThyDE Dark",
+            "uiTheme": "vs-dark",
+            "path": "./themes/thyde-dark-color-theme.json"
+        }],
         "configuration": {
             "title": "ThyDE",
             "properties": {
                 "thyde.server.path": {
                     "type": "string",
                     "default": "./server/thyde-lsp-server.jar",
-                    "description": "Pfad zur Java-Language-Server JAR (relativ zum Extension-Verzeichnis)"
+                    "description": "Path to Java language server JAR (relative to extension directory)"
                 },
                 "thyde.compiler.path": {
                     "type": "string",
                     "default": "tyr",
-                    "description": "Pfad zum Tyr-Compiler-Executable (standardmäßig 'tyr' im PATH)"
+                    "description": "Path to Tyr compiler executable (defaults to 'tyr' in PATH)"
                 },
                 "thyde.compiler.enabled": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Aktiviert die Fehlererkennung via Tyr-Compiler"
+                    "description": "Enable error detection via Tyr compiler"
                 },
                 "thyde.server.javaArgs": {
                     "type": "array",
                     "default": ["-Dfile.encoding=UTF-8"],
-                    "description": "Zusätzliche JVM-Argumente"
+                    "description": "Additional JVM arguments"
                 },
                 "thyde.test.autoExecute": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Tests automatisch ausführen beim Öffnen/Speichern von Dateien"
+                    "description": "Automatically run tests on file open/save"
                 }
             }
         },
         "commands": [{
             "command": "thyde.restartServer",
-            "title": "ThyDE: Language Server neu starten"
+            "title": "ThyDE: Restart Language Server"
         }, {
             "command": "thyde.runTest",
-            "title": "ThyDE: Tests erneut ausführen"
+            "title": "ThyDE: Re-run Tests"
         }]
     }
 }

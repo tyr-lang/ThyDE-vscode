@@ -7,11 +7,116 @@ import { LanguageClient, LanguageClientOptions, ServerOptions, ErrorHandlerResul
 let client: LanguageClient;
 let outputChannel: vscode.OutputChannel;
 
+// Token type indices matching SemanticTokensHandler.TOKEN_TYPES
+const TOKEN_TYPE_COUNT = 41;
+
+// Modifier bit 0 = declaration (set by server for definitions)
+const MOD_DECLARATION = 1;
+
+// Store decoded tokens per URI for reapplication on editor changes
+interface DecodedTokens {
+    useRanges: vscode.Range[][];
+    declRanges: vscode.Range[][];
+}
+const tokenCache = new Map<string, DecodedTokens>();
+
+let useDecorationTypes: vscode.TextEditorDecorationType[] = [];
+let declarationDecorationTypes: vscode.TextEditorDecorationType[] = [];
+
+// Generate clearly distinct colors using golden-ratio hue spacing.
+// Even spacing collides once hues wrap past 360° (22.5° step collides every
+// 16 indices, e.g. token types 16 and 32 got identical colors); the golden
+// angle keeps consecutive hues far apart.
+//
+// Hues alone were not enough to tell categories apart, so each category also
+// gets its own brightness tier (lightness + saturation). Tier 0 is the most
+// prominent: brightest on dark themes, darkest on light themes.
+const GOLDEN_ANGLE = 137.508;
+const TIER_LIGHT_DARK = [82, 72, 62, 52, 42];
+const TIER_LIGHT_LIGHT = [30, 38, 46, 54, 62];
+const TIER_SAT = [75, 70, 65, 55, 45];
+
+// Token type index ranges → brightness tier
+// (indices match SemanticTokensHandler.TOKEN_TYPES)
+const CATEGORY_TIERS: Array<{ from: number; to: number; tier: number }> = [
+    { from: 11, to: 23, tier: 0 },  // keywords
+    { from: 33, to: 33, tier: 0 },  // keyword.deleteDef
+    { from: 1, to: 2, tier: 1 },    // function/method
+    { from: 3, to: 5, tier: 1 },    // class/interface/enum
+    { from: 9, to: 10, tier: 1 },   // namespace/type
+    { from: 25, to: 26, tier: 1 },  // string/number
+    { from: 0, to: 0, tier: 2 },    // variable
+    { from: 6, to: 8, tier: 2 },    // enumMember/parameter/property
+    { from: 40, to: 40, tier: 2 },  // placementTarget
+    { from: 27, to: 32, tier: 3 },  // operators
+    { from: 24, to: 24, tier: 4 },  // comment
+    { from: 34, to: 35, tier: 4 },  // comment.tag/comment.doc
+];
+
+function tierOf(i: number): number {
+    for (const r of CATEGORY_TIERS) {
+        if (i >= r.from && i <= r.to) return r.tier;
+    }
+    return 2;
+}
+
+function hsl(h: number, s: number, l: number): string {
+    return `hsl(${Math.round(h) % 360}, ${s}%, ${l}%)`;
+}
+
+function getDecorationRenderOptions(): { use: vscode.DecorationRenderOptions[]; declaration: vscode.DecorationRenderOptions[] } {
+    const kind = vscode.window.activeColorTheme.kind;
+    const isDark = kind === vscode.ColorThemeKind.Dark || kind === vscode.ColorThemeKind.HighContrast;
+
+    const useColors: vscode.DecorationRenderOptions[] = [];
+    const declColors: vscode.DecorationRenderOptions[] = [];
+
+    for (let i = 0; i < TOKEN_TYPE_COUNT; i++) {
+        const hue = (i * GOLDEN_ANGLE) % 360;
+        const tier = tierOf(i);
+        const useLight = isDark ? TIER_LIGHT_DARK[tier] : TIER_LIGHT_LIGHT[tier];
+        useColors.push({ color: hsl(hue, TIER_SAT[tier], useLight) });
+        // Declarations: same category brightness, higher saturation, hue offset
+        // by half a golden angle, and a lightness step so use/decl differ in
+        // brightness as well (brighter on dark themes, darker on light themes).
+        const declLight = isDark
+            ? Math.min(95, useLight + 10)
+            : Math.max(10, useLight - 10);
+        declColors.push({ color: hsl(hue + GOLDEN_ANGLE / 2, 90, declLight) });
+    }
+
+    // Test status colors — override the generated colors
+    // 36: test.pending (grey), 37: test.pass (green), 38: test.skip (yellow), 39: test.fail (red)
+    const testStatusColors: Record<number, { dark: string; light: string }> = {
+        36: { dark: '#808080', light: '#6E7681' }, // pending — grey
+        37: { dark: '#4EC9B0', light: '#1A7F37' }, // pass — green
+        38: { dark: '#DCDCAA', light: '#9A6700' }, // skip — yellow
+        39: { dark: '#F14C4C', light: '#CF222E' }, // fail — red
+    };
+    for (const [idx, colors] of Object.entries(testStatusColors)) {
+        const i = parseInt(idx);
+        useColors[i] = { color: isDark ? colors.dark : colors.light };
+        declColors[i] = { color: isDark ? colors.dark : colors.light };
+    }
+
+    return { use: useColors, declaration: declColors };
+}
+
 export function activate(context: vscode.ExtensionContext) {
     outputChannel = vscode.window.createOutputChannel('ThyDE Language Server');
     context.subscriptions.push(outputChannel);
 
-    // 👇 Konfiguration laden
+    // Create decoration types for semantic token highlighting
+    const palettes = getDecorationRenderOptions();
+    useDecorationTypes = palettes.use.map(opts =>
+        vscode.window.createTextEditorDecorationType(opts)
+    );
+    declarationDecorationTypes = palettes.declaration.map(opts =>
+        vscode.window.createTextEditorDecorationType(opts)
+    );
+    context.subscriptions.push(...useDecorationTypes, ...declarationDecorationTypes);
+
+    // Load configuration
     const serverConfig = vscode.workspace.getConfiguration('thyde.server');
     const compilerConfig = vscode.workspace.getConfiguration('thyde.compiler');
     const testConfig = vscode.workspace.getConfiguration('thyde.test');
@@ -25,21 +130,21 @@ export function activate(context: vscode.ExtensionContext) {
     const javaArgs = serverConfig.get<string[]>('javaArgs', ['-Dfile.encoding=UTF-8']);
     const autoExecuteTests = testConfig.get<boolean>('autoExecute', true);
 
-    // 👇 Prüfe, ob Server-JAR existiert
+    // Check if server JAR exists
     if (!fs.existsSync(serverPath)) {
         vscode.window.showErrorMessage(
-            `ThyDE Server JAR nicht gefunden: ${serverPath}. ` +
-            `Führe 'npm run build:server' aus, um den Server zu bauen.`
+            `ThyDE server JAR not found: ${serverPath}. ` +
+            `Run 'npm run build:server' to build the server.`
         );
         return;
     }
 
-    // 👇 Prüfe Tyr-Compiler
+    // Check Tyr compiler
     if (compilerEnabled) {
         checkTyrCompiler(compilerPath, compilerConfig);
     }
 
-    // 👇 Server-Startoptionen
+    // Server start options
     const serverOptions: ServerOptions = {
         command: 'java',
         args: [...javaArgs, '-jar', serverPath],
@@ -49,7 +154,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
     };
 
-    // 👇 Client-Optionen
+    // Client options
     const clientOptions: LanguageClientOptions = {
         documentSelector: [{ scheme: 'file', language: 'tyr' }],
         synchronize: {
@@ -59,11 +164,11 @@ export function activate(context: vscode.ExtensionContext) {
         errorHandler: {
             error: (error: Error, message: any, count: number | undefined): ErrorHandlerResult => {
                 outputChannel.appendLine(`[ERROR] ${error.message}`);
-                vscode.window.showErrorMessage(`ThyDE Server Fehler: ${error.message}`);
+                vscode.window.showErrorMessage(`ThyDE Server error: ${error.message}`);
                 return { action: ErrorAction.Continue };
             },
             closed: (): CloseHandlerResult => {
-                outputChannel.appendLine('[INFO] Server wurde beendet.');
+                outputChannel.appendLine('[INFO] Server stopped.');
                 return { action: CloseAction.DoNotRestart };
             }
         },
@@ -74,7 +179,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
     };
 
-    // 👇 Client erstellen und starten
+    // Create and start client
     client = new LanguageClient(
         'thyde',
         'ThyDE Language Server',
@@ -82,42 +187,159 @@ export function activate(context: vscode.ExtensionContext) {
         clientOptions
     );
 
-    client.start().catch(err => {
+    // Register notification handler for pushed semantic tokens
+    client.onNotification('thyde/semanticTokens', (params: { uri: string; data: number[] }) => {
+        applySemanticTokens(params.uri, params.data);
+    });
+
+    // Reapply decorations when visible editors change (e.g., split panes)
+    context.subscriptions.push(
+        vscode.window.onDidChangeVisibleTextEditors(() => {
+            reapplyAllDecorations();
+        })
+    );
+
+    const clientStarted = client.start();
+
+    clientStarted.then(() => {
+        outputChannel.appendLine(`[INFO] Language client started. Auto execute tests: ${autoExecuteTests}`);
+        for (const document of vscode.workspace.textDocuments) {
+            if (document.languageId === 'tyr') {
+                outputChannel.appendLine(`[INFO] Tyr document open: ${document.uri.toString()}`);
+            }
+        }
+    }).catch(err => {
         outputChannel.appendLine(`[STARTUP ERROR] ${err}`);
         vscode.window.showErrorMessage(
-            `Fehler beim Starten des ThyDE Servers: ${err}. ` +
-            `Stelle sicher, dass Java 17+ installiert ist.`
+            `Error starting ThyDE server: ${err}. ` +
+            `Make sure Java 17+ is installed.`
         );
     });
 
-    // 👇 Befehl zum Neustarten
+    context.subscriptions.push(
+        vscode.workspace.onDidOpenTextDocument(document => {
+            if (document.languageId === 'tyr') {
+                outputChannel.appendLine(`[INFO] Tyr document opened: ${document.uri.toString()}`);
+            }
+        }),
+        vscode.workspace.onDidSaveTextDocument(document => {
+            if (document.languageId === 'tyr') {
+                outputChannel.appendLine(`[INFO] Tyr document saved: ${document.uri.toString()}`);
+            }
+        })
+    );
+
+    // Restart server command
     context.subscriptions.push(
         vscode.commands.registerCommand('thyde.restartServer', () => {
             if (client) {
-                outputChannel.appendLine('[INFO] Starte Server neu...');
+                outputChannel.appendLine('[INFO] Restarting server...');
                 client.restart();
             }
         })
     );
 
-    // 👇 Befehl zum erneuten Ausführen von Tests (von CodeLens)
+    // Re-run tests command (from CodeLens)
     context.subscriptions.push(
         vscode.commands.registerCommand('thyde.runTest', async (testFullName?: string) => {
             const editor = vscode.window.activeTextEditor;
             if (!editor || editor.document.languageId !== 'tyr') {
-                vscode.window.showWarningMessage('Kein Tyr-Dokument aktiv.');
+                vscode.window.showWarningMessage('No active Tyr document.');
                 return;
             }
             const uri = editor.document.uri.toString();
-            outputChannel.appendLine(`[INFO] Führe Tests erneut aus für: ${uri}${testFullName ? ' (' + testFullName + ')' : ''}`);
+            outputChannel.appendLine(`[INFO] Re-running tests for: ${uri}${testFullName ? ' (' + testFullName + ')' : ''}`);
             if (client) {
                 client.sendNotification('thyde/runTests', { uri });
             }
         })
     );
 
-    outputChannel.appendLine('[INFO] ThyDE Language Client aktiviert.');
+    outputChannel.appendLine('[INFO] ThyDE Language Client activated.');
     outputChannel.show();
+}
+
+/**
+ * Decode LSP delta-encoded semantic tokens, cache them, and apply as decorations.
+ * Data format: [deltaLine, deltaStart, length, tokenType, modifiers, ...]
+ */
+function applySemanticTokens(uri: string, data: number[]): void {
+    if (!data || data.length === 0 || data.length % 5 !== 0) {
+        outputChannel.appendLine(`[WARN] Invalid semantic tokens data for ${uri}: length=${data?.length}`);
+        return;
+    }
+
+    const useRanges: vscode.Range[][] = Array.from(
+        { length: TOKEN_TYPE_COUNT }, () => []
+    );
+    const declRanges: vscode.Range[][] = Array.from(
+        { length: TOKEN_TYPE_COUNT }, () => []
+    );
+
+    let line = 0;
+    let startChar = 0;
+
+    for (let i = 0; i < data.length; i += 5) {
+        const deltaLine = data[i];
+        const deltaStart = data[i + 1];
+        const length = data[i + 2];
+        const tokenType = data[i + 3];
+        const modifiers = data[i + 4];
+        const isDeclaration = (modifiers & MOD_DECLARATION) !== 0;
+
+        line += deltaLine;
+        if (deltaLine === 0) {
+            startChar += deltaStart;
+        } else {
+            startChar = deltaStart;
+        }
+
+        if (tokenType >= 0 && tokenType < TOKEN_TYPE_COUNT && length > 0) {
+            const range = new vscode.Range(line, startChar, line, startChar + length);
+            if (isDeclaration) {
+                declRanges[tokenType].push(range);
+            } else {
+                useRanges[tokenType].push(range);
+            }
+        }
+    }
+
+    // Cache for reapplication on editor changes
+    tokenCache.set(uri, { useRanges, declRanges });
+
+    applyDecorationsToEditor(uri, useRanges, declRanges);
+
+    outputChannel.appendLine(
+        `[DEBUG] Applied semantic tokens to ${uri}: ${data.length / 5} tokens`
+    );
+}
+
+/**
+ * Reapply cached decorations to all visible editors.
+ * Called when visible editors change (split panes, tab switches, etc.)
+ */
+function reapplyAllDecorations(): void {
+    for (const editor of vscode.window.visibleTextEditors) {
+        const uri = editor.document.uri.toString();
+        const cached = tokenCache.get(uri);
+        if (cached) {
+            applyDecorationsToEditor(uri, cached.useRanges, cached.declRanges);
+        }
+    }
+}
+
+/**
+ * Apply decorations for a specific URI to all matching visible editors.
+ */
+function applyDecorationsToEditor(uri: string, useRanges: vscode.Range[][], declRanges: vscode.Range[][]): void {
+    for (const editor of vscode.window.visibleTextEditors) {
+        if (editor.document.uri.toString() === uri) {
+            for (let tokenType = 0; tokenType < TOKEN_TYPE_COUNT; tokenType++) {
+                editor.setDecorations(useDecorationTypes[tokenType], useRanges[tokenType]);
+                editor.setDecorations(declarationDecorationTypes[tokenType], declRanges[tokenType]);
+            }
+        }
+    }
 }
 
 function checkTyrCompiler(compilerPath: string, config: vscode.WorkspaceConfiguration) {
@@ -129,13 +351,13 @@ function checkTyrCompiler(compilerPath: string, config: vscode.WorkspaceConfigur
         if (result.status !== 0) {
             throw new Error(`Exit code: ${result.status}`);
         }
-        outputChannel.appendLine(`[INFO] Tyr-Compiler gefunden: ${result.stdout?.trim() || compilerPath}`);
+        outputChannel.appendLine(`[INFO] Tyr compiler found: ${result.stdout?.trim() || compilerPath}`);
     } catch (error) {
-        outputChannel.appendLine(`[WARN] Tyr-Compiler nicht gefunden unter: ${compilerPath}`);
+        outputChannel.appendLine(`[WARN] Tyr compiler not found at: ${compilerPath}`);
         vscode.window.showWarningMessage(
-            `Der Tyr-Compiler ('${compilerPath}') wurde nicht gefunden. ` +
-            `Fehlererkennung ist deaktiviert. Installiere den Compiler oder passe den Pfad in den Einstellungen an.`,
-            { title: 'Einstellungen öffnen' }
+            `Tyr compiler ('${compilerPath}') not found. ` +
+            `Error detection is disabled. Install the compiler or adjust the path in settings.`,
+            { title: 'Open Settings' }
         ).then(selection => {
             if (selection) {
                 vscode.commands.executeCommand('workbench.action.openSettings', 'thyde.compiler.path');

@@ -2,7 +2,7 @@
 # Ermöglicht einfaches Bauen mit Docker (ohne Host-Maven oder npm)
 # Build-Artefakte werden über Volume-Mounting direkt auf dem Host gespeichert
 
-.PHONY: help build build-java build-extension build-and-run build-release clean docker-build docker-up
+.PHONY: help build build-java build-extension build-and-run build-release integration-test semantic-test clean docker-build docker-up
 
 SHELL := /bin/bash
 
@@ -30,6 +30,8 @@ help:
 	@echo "  make build-extension - Baut komplette VS Code Extension (.vsix)"
 	@echo "  make build-and-run   - Baut Extension und lädt sie in VS Code"
 	@echo "  make build-release   - Baut signierte Release-Version (erfordert Keystore!)"
+	@echo "  make integration-test- Führt Tyr/LSP Integrationstests aus"
+	@echo "  make semantic-test     - Führt Semantic Tokens Tests aus"
 	@echo "  make build-no-cache  - Baut mit frischem Maven Cache"
 	@echo ""
 	@echo "🧹 Bereinigung:"
@@ -81,6 +83,20 @@ build-java: ensure-keystore
 	@echo ""
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
 	@echo "   JAR: server/thyde-lsp-server.jar"
+
+# Integrationstests mit echtem Tyr Compiler und LSP-Server
+integration-test:
+	@echo "$(GREEN)⚡ Führe Tyr/LSP Integrationstests aus...$(NC)"
+	cd server && \
+		mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q && \
+		mvn test -Dtest='TestExecutionIntegrationTest,SemanticTokensHandlerTest,SemanticTokensIntegrationTest' -Dskip.signing=true
+
+# Nur Semantic Tokens Tests
+semantic-test:
+	@echo "$(GREEN)⚡ Führe Semantic Tokens Tests aus...$(NC)"
+	cd server && \
+		mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q && \
+		mvn test -Dtest='SemanticTokensHandlerTest,SemanticTokensIntegrationTest' -Dskip.signing=true
 
 # Komplette VS Code Extension bauen (inkl. Java Server + TypeScript + .vsix)
 build-extension: ensure-keystore

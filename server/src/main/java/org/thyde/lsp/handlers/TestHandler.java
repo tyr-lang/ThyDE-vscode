@@ -22,7 +22,11 @@ public class TestHandler {
     private LanguageClient client;
     private final Map<String, String> documentCache = new ConcurrentHashMap<>();
     private final Map<String, List<CodeLens>> codeLensCache = new ConcurrentHashMap<>();
+    // Maps test full name → status token type (36=pending, 37=pass, 38=skip, 39=fail)
+    private final Map<String, Map<String, Integer>> testStatusCache = new ConcurrentHashMap<>();
     private volatile boolean autoExecute = true;
+    // Callback to trigger semantic token re-push after tests complete
+    private java.util.function.Consumer<String> onTestsCompleted;
 
     // Matches tyr test output: [error] @ <file> from <line>:<col> until <line>:<col>
     private static final Pattern COMPILE_ERROR_PATTERN = Pattern.compile(
@@ -62,13 +66,17 @@ public class TestHandler {
         this.client = client;
     }
 
+    public void setOnTestsCompleted(java.util.function.Consumer<String> callback) {
+        this.onTestsCompleted = callback;
+    }
+
     /**
      * Führt Tests für ein bestimmtes Dokument aus.
      * Extrahiert Test-Informationen ausschliesslich über das SDK aus den AAST-Dateien.
      */
     public void runTestsForDocument(String uri, String text, String projectRoot) {
         if (!TyrCompilerProxy.isTyrAvailable()) {
-            System.err.println("[INFO] Tyr Compiler nicht verfügbar für Testausführung");
+            System.err.println("[INFO] Tyr Compiler not available for test execution");
             return;
         }
 
@@ -80,7 +88,7 @@ public class TestHandler {
             Path projectPath = findProjectRoot(filePath);
 
             if (projectPath == null) {
-                System.err.println("[WARN] Projektverzeichnis nicht gefunden für: " + uri);
+                System.err.println("[WARN] Project directory not found for: " + uri);
                 return;
             }
 
@@ -97,14 +105,14 @@ public class TestHandler {
                 command.add("-P=" + projectPath.toString());
                 command.add("-s"); // Silent mode
 
-                System.err.println("[INFO] Führe Tests aus für Projekt: " + projectPath);
+                System.err.println("[INFO] Running tests for project: " + projectPath);
 
-                java.lang.Process process = new java.lang.ProcessBuilder(command).redirectErrorStream(true).start();
+                java.lang.Process process = TyrCompilerProxy.createProcessBuilder(command).redirectErrorStream(true).start();
 
                 String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                 int exitCode = process.waitFor();
 
-                System.err.println("[INFO] Testausführung abgeschlossen mit Exit-Code: " + exitCode);
+                System.err.println("[INFO] Test execution completed with exit code: " + exitCode);
                 if (output != null && !output.trim().isEmpty()) {
                     System.err.println("[DEBUG] Process output: " + output.trim());
                 }
@@ -112,7 +120,7 @@ public class TestHandler {
                 // Parse compile errors from tyr output
                 List<Diagnostic> compileErrors = parseCompileErrors(output, uri);
                 if (!compileErrors.isEmpty()) {
-                    System.err.println("[INFO] Kompilierfehler gefunden: " + compileErrors.size());
+                    System.err.println("[INFO] Compilation errors found: " + compileErrors.size());
                     // Publish compile errors and clear test CodeLenses
                     client.publishDiagnostics(new PublishDiagnosticsParams(uri, compileErrors));
                     codeLensCache.put(uri, List.of());
@@ -126,7 +134,7 @@ public class TestHandler {
                     // Fallback: try temp directory
                     aastTestInfos = extractTestsFromAAST(tempXmlDir, uri);
                 }
-                System.err.println("[INFO] Aus AAST extrahierte Tests für " + uri + ": " + aastTestInfos.size());
+                System.err.println("[INFO] Tests extracted from AAST for " + uri + ": " + aastTestInfos.size());
 
                 // Lese alle JUnit XML Dateien aus dem temporären Verzeichnis
                 List<String> xmlContents = new ArrayList<>();
@@ -139,7 +147,7 @@ public class TestHandler {
                                     String xmlContent = Files.readString(p);
                                     xmlContents.add(xmlContent);
                                 } catch (IOException e) {
-                                    System.err.println("[ERROR] Konnte XML-Datei nicht lesen: " + p.getFileName() + ": " + e.getMessage());
+                                    System.err.println("[ERROR] Could not read XML file: " + p.getFileName() + ": " + e.getMessage());
                                 }
                             });
                     }
@@ -152,7 +160,7 @@ public class TestHandler {
                     }
                 }
 
-                System.err.println("[INFO] Gefundene XML-Dateien: " + xmlContents.size());
+                System.err.println("[INFO] Found XML files: " + xmlContents.size());
 
                 // Parst alle Testergebnisse
                 List<TestCase> allTestCases = new ArrayList<>();
@@ -160,7 +168,7 @@ public class TestHandler {
                     allTestCases.addAll(TestResultParser.parseTestResults(xmlContent, projectPath.toString()));
                 }
 
-                System.err.println("[INFO] Gefundene Testergebnisse: " + allTestCases.size());
+                System.err.println("[INFO] Found test results: " + allTestCases.size());
 
                 // Create a map from test name to TestCase for lookup
                 Map<String, TestCase> testCaseMap = new HashMap<>();
@@ -168,6 +176,31 @@ public class TestHandler {
                     testCaseMap.put(testCase.getFullName(), testCase);
                     testCaseMap.put(testCase.className + "." + testCase.name, testCase);
                     testCaseMap.put(testCase.name, testCase);
+                }
+
+                // Build test status map: full name → status token type
+                Map<String, Integer> statusMap = new HashMap<>();
+                for (AASTTestInfo testInfo : aastTestInfos) {
+                    TestCase testCase = testCaseMap.get(testInfo.fullName);
+                    if (testCase == null) testCase = testCaseMap.get(testInfo.testName);
+                    int status;
+                    if (testCase == null) {
+                        status = SemanticTokensHandler.T_TEST_PENDING;
+                    } else if (testCase.skipped) {
+                        status = SemanticTokensHandler.T_TEST_SKIP;
+                    } else if (testCase.success) {
+                        status = SemanticTokensHandler.T_TEST_PASS;
+                    } else {
+                        status = SemanticTokensHandler.T_TEST_FAIL;
+                    }
+                    statusMap.put(testInfo.fullName, status);
+                    statusMap.put(testInfo.testName, status);
+                }
+                testStatusCache.put(uri, statusMap);
+
+                // Trigger semantic token re-push so test status colors are applied
+                if (onTestsCompleted != null) {
+                    onTestsCompleted.accept(uri);
                 }
 
                 // Erstelle CodeLenses mit Test-Status (keine Test-Diagnostics)
@@ -182,7 +215,7 @@ public class TestHandler {
             }
 
         } catch (Exception e) {
-            System.err.println("[ERROR] Fehler bei Testausführung für " + uri + ": " + e.getMessage());
+            System.err.println("[ERROR] Error during test execution for " + uri + ": " + e.getMessage());
             e.printStackTrace();
         }
     }
@@ -241,16 +274,16 @@ public class TestHandler {
                                         (int) pos.getEndColumn()
                                     ));
                                 } catch (Exception e) {
-                                    System.err.println("[DEBUG] Fehler beim Verarbeiten von Test: " + e.getMessage());
+                                    System.err.println("[DEBUG] Error processing test: " + e.getMessage());
                                 }
                             });
                         } catch (Exception e) {
-                            System.err.println("[ERROR] Fehler beim Lesen der AAST-Datei " + aastFile + ": " + e.getMessage());
+                            System.err.println("[ERROR] Error reading AAST file " + aastFile + ": " + e.getMessage());
                         }
                     });
             }
         } catch (IOException | java.net.URISyntaxException e) {
-            System.err.println("[ERROR] Fehler beim Durchsuchen des AAST-Verzeichnisses: " + e.getMessage());
+            System.err.println("[ERROR] Error scanning AAST directory: " + e.getMessage());
         }
 
         return testInfos;
@@ -290,6 +323,14 @@ public class TestHandler {
      */
     public List<CodeLens> getCodeLenses(String uri) {
         return codeLensCache.getOrDefault(uri, List.of());
+    }
+
+    /**
+     * Returns test status map for a document: test full name → status token type.
+     * Returns empty map if no tests have been run yet.
+     */
+    public Map<String, Integer> getTestStatuses(String uri) {
+        return testStatusCache.getOrDefault(uri, Map.of());
     }
 
     /**
@@ -421,7 +462,7 @@ public class TestHandler {
                 }
 
                 if (message.length() == 0) {
-                    message.append("Kompilierfehler");
+                    message.append("Compilation error");
                 }
 
                 Diagnostic diagnostic = new Diagnostic();
@@ -489,11 +530,11 @@ public class TestHandler {
                     try {
                         Files.deleteIfExists(p);
                     } catch (IOException e) {
-                        System.err.println("[WARN] Konnte Datei nicht löschen: " + p);
+                        System.err.println("[WARN] Could not delete file: " + p);
                     }
                 });
         } catch (IOException e) {
-            System.err.println("[WARN] Fehler beim Löschen des Temp-Verzeichnisses: " + e.getMessage());
+            System.err.println("[WARN] Error deleting temp directory: " + e.getMessage());
         }
     }
 
@@ -510,5 +551,6 @@ public class TestHandler {
     public void removeDocument(String uri) {
         documentCache.remove(uri);
         codeLensCache.remove(uri);
+        testStatusCache.remove(uri);
     }
 }

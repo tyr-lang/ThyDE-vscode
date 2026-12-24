@@ -1,8 +1,6 @@
 package org.thyde.lsp;
 
 import org.eclipse.lsp4j.jsonrpc.Launcher;
-import org.eclipse.lsp4j.launch.LSPLauncher;
-import org.eclipse.lsp4j.services.LanguageClient;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -14,13 +12,18 @@ public class Server {
         OutputStream out = System.out;
 
         ThydeLanguageServer server = new ThydeLanguageServer();
-        Launcher<LanguageClient> launcher = LSPLauncher.createServerLauncher(server, in, out);
-        LanguageClient client = launcher.getRemoteProxy();
+        Launcher<ThydeLanguageClient> launcher = new Launcher.Builder<ThydeLanguageClient>()
+            .setLocalService(server)
+            .setRemoteInterface(ThydeLanguageClient.class)
+            .setInput(in)
+            .setOutput(out)
+            .create();
+        ThydeLanguageClient client = launcher.getRemoteProxy();
         server.connect(client);
 
-        System.err.println("ThyDE Language Server v0.1.0 gestartet.");
+        System.err.println("ThyDE Language Server v0.1.11 started.");
         if (!TyrCompilerProxy.isTyrAvailable()) {
-            System.err.println("[WARN] Tyr-Compiler ('tyr') nicht gefunden. Fehlererkennung deaktiviert.");
+            System.err.println("[WARN] Tyr compiler ('tyr') not found. Error detection disabled.");
         }
 
         Future<?> future = launcher.startListening();

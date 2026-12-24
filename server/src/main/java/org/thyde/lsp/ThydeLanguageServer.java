@@ -3,6 +3,7 @@ package org.thyde.lsp;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
+import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.services.*;
 import org.thyde.lsp.handlers.*;
 
@@ -10,18 +11,25 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 public class ThydeLanguageServer implements LanguageServer, TextDocumentService {
-    private LanguageClient client;
+    private ThydeLanguageClient client;
     private final CompletionHandler completionHandler = new CompletionHandler();
     private final DiagnosticHandler diagnosticHandler = new DiagnosticHandler();
     private final HoverHandler hoverHandler = new HoverHandler();
     private final DefinitionHandler definitionHandler = new DefinitionHandler();
     private final TestHandler testHandler = new TestHandler();
+    private final SemanticTokensHandler semanticTokensHandler = new SemanticTokensHandler();
 
-    public void connect(LanguageClient client) {
+    public void connect(ThydeLanguageClient client) {
         this.client = client;
         this.diagnosticHandler.setClient(client);
         this.completionHandler.setClient(client);
         this.testHandler.setClient(client);
+        this.testHandler.setOnTestsCompleted(uri -> {
+            String text = diagnosticHandler.getDocumentContent(uri);
+            if (text != null) {
+                pushSemanticTokens(uri, text);
+            }
+        });
     }
 
     @Override
@@ -35,6 +43,7 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
                 testHandler.setAutoExecute((Boolean) autoExecute);
             }
         }
+        System.err.println("[DEBUG] autoExecuteTests=" + testHandler.isAutoExecute());
 
         ServerCapabilities capabilities = new ServerCapabilities();
         capabilities.setTextDocumentSync(TextDocumentSyncKind.Incremental);
@@ -42,6 +51,8 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
         capabilities.setHoverProvider(true);
         capabilities.setDefinitionProvider(true);
         capabilities.setCodeLensProvider(new CodeLensOptions(false));
+        // Semantic tokens handled via custom thyde/semanticTokens/full request
+        // to avoid LSP4J 1.0.0 dispatching issues with standard LSP method.
 
         TextDocumentSyncOptions syncOptions = new TextDocumentSyncOptions();
         syncOptions.setOpenClose(true);
@@ -77,23 +88,53 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     public void didOpen(DidOpenTextDocumentParams params) {
         String uri = params.getTextDocument().getUri();
         String text = params.getTextDocument().getText();
-        
+        System.err.println("[DEBUG] didOpen: " + uri + ", autoExecute=" + testHandler.isAutoExecute()
+            + ", hasTests=" + text.contains("test "));
+
         diagnosticHandler.didOpen(params);
         testHandler.cacheDocument(uri, text);
-        
+
+        pushSemanticTokens(uri, text);
+
         if (testHandler.isAutoExecute() && text.contains("test ")) {
-            testHandler.runTestsForDocument(uri, text, getProjectRoot(uri));
+            String projectRoot = getProjectRoot(uri);
+            CompletableFuture.runAsync(() -> testHandler.runTestsForDocument(uri, text, projectRoot));
         }
     }
 
     @Override
     public void didChange(DidChangeTextDocumentParams params) {
         String uri = params.getTextDocument().getUri();
+        System.err.println("[DEBUG] didChange: " + uri);
         diagnosticHandler.didChange(params);
-        
+
         String text = diagnosticHandler.getDocumentContent(uri);
         if (text != null) {
             testHandler.cacheDocument(uri, text);
+            pushSemanticTokens(uri, text);
+        }
+    }
+
+    /**
+     * Compute semantic tokens and push them to the client via notification.
+     */
+    private void pushSemanticTokens(String uri, String text) {
+        if (client == null || text == null) {
+            return;
+        }
+        try {
+            String projectRoot = getProjectRoot(uri);
+            java.util.Map<String, Integer> testStatuses = testHandler.getTestStatuses(uri);
+            SemanticTokens tokens = semanticTokensHandler.computeSemanticTokens(uri, projectRoot, text, testStatuses);
+            if (tokens.getData() != null && !tokens.getData().isEmpty()) {
+                ThydeLanguageClient.SemanticTokensNotificationParams params =
+                    new ThydeLanguageClient.SemanticTokensNotificationParams(uri, tokens.getData());
+                client.semanticTokens(params);
+                System.err.println("[DEBUG] Pushed semantic tokens for: " + uri
+                    + " (" + tokens.getData().size() + " values)");
+            }
+        } catch (Exception e) {
+            System.err.println("[ERROR] Failed to push semantic tokens for " + uri + ": " + e.getMessage());
         }
     }
 
@@ -107,12 +148,14 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     @Override
     public void didSave(DidSaveTextDocumentParams params) {
         String uri = params.getTextDocument().getUri();
+        System.err.println("[DEBUG] didSave: " + uri);
         String text = diagnosticHandler.getDocumentContent(uri);
         
         diagnosticHandler.didSave(params);
         
         if (testHandler.isAutoExecute() && text != null && text.contains("test ")) {
-            testHandler.runTestsForDocument(uri, text, getProjectRoot(uri));
+            String projectRoot = getProjectRoot(uri);
+            CompletableFuture.runAsync(() -> testHandler.runTestsForDocument(uri, text, projectRoot));
         }
     }
     
@@ -139,7 +182,7 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
             
             return filePath.getParent().toString();
         } catch (Exception e) {
-            System.err.println("[ERROR] Fehler beim Suchen des Projektverzeichnisses: " + e.getMessage());
+            System.err.println("[ERROR] Error finding project directory: " + e.getMessage());
             return ".";
         }
     }
@@ -169,7 +212,35 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     @Override
     public CompletableFuture<List<? extends CodeLens>> codeLens(CodeLensParams params) {
         String uri = params.getTextDocument().getUri();
+        System.err.println("[DEBUG] codeLens requested: " + uri);
         return CompletableFuture.completedFuture(testHandler.getCodeLenses(uri));
+    }
+
+    @Override
+    public CompletableFuture<SemanticTokens> semanticTokensFull(SemanticTokensParams params) {
+        return handleSemanticTokensFull(params);
+    }
+
+    /**
+     * Custom request handler for semantic tokens.
+     * Uses a custom method name to bypass LSP4J 1.0.0 dispatching issues
+     * with the standard textDocument/semanticTokens/full method.
+     */
+    @JsonRequest("thyde/semanticTokens/full")
+    public CompletableFuture<SemanticTokens> thydeSemanticTokensFull(SemanticTokensParams params) {
+        return handleSemanticTokensFull(params);
+    }
+
+    private CompletableFuture<SemanticTokens> handleSemanticTokensFull(SemanticTokensParams params) {
+        String uri = params.getTextDocument().getUri();
+        System.err.println("[DEBUG] semanticTokensFull called for: " + uri);
+        String projectRoot = getProjectRoot(uri);
+        String documentText = diagnosticHandler.getDocumentContent(uri);
+        System.err.println("[DEBUG] documentText length: " + (documentText != null ? documentText.length() : "null"));
+        java.util.Map<String, Integer> testStatuses = testHandler.getTestStatuses(uri);
+        SemanticTokens result = semanticTokensHandler.computeSemanticTokens(uri, projectRoot, documentText, testStatuses);
+        System.err.println("[DEBUG] semantic tokens data size: " + (result.getData() != null ? result.getData().size() : "null"));
+        return CompletableFuture.completedFuture(result);
     }
 
     /**
@@ -194,9 +265,11 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     @JsonNotification("thyde/runTests")
     public void runTestsNotification(RunTestsParams params) {
         String uri = params.getUri();
+        System.err.println("[INFO] Run tests notification received: " + uri);
         String text = diagnosticHandler.getDocumentContent(uri);
         if (text != null) {
-            testHandler.runTestsForDocument(uri, text, getProjectRoot(uri));
+            String projectRoot = getProjectRoot(uri);
+            CompletableFuture.runAsync(() -> testHandler.runTestsForDocument(uri, text, projectRoot));
         }
     }
 }

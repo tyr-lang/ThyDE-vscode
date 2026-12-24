@@ -101,7 +101,7 @@ public class DiagnosticHandler {
                     new Position(i, endPos),
                     new Position(i, endPos + 1)
                 ));
-                diagnostic.setMessage("Fehlendes Semikolon");
+                diagnostic.setMessage("Missing semicolon");
                 diagnostic.setSeverity(DiagnosticSeverity.Warning);
                 diagnostic.setSource("ThyDE");
                 diagnostics.add(diagnostic);

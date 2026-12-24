@@ -16,7 +16,7 @@ public class TyrCompilerProxy {
         try {
             Files.createDirectories(tempDir);
         } catch (IOException e) {
-            System.err.println("[ERROR] Konnte Temp-Verzeichnis nicht erstellen: " + e.getMessage());
+            System.err.println("[ERROR] Could not create temp directory: " + e.getMessage());
         }
     }
 
@@ -28,9 +28,35 @@ public class TyrCompilerProxy {
         return tyrExecutable;
     }
 
+    /**
+     * Creates a process builder without editor-bundled native libraries.
+     * VS Code extensions can inject an LD_LIBRARY_PATH that is incompatible
+     * with the system libraries required by tyr and sleipnir.
+     */
+    public static ProcessBuilder createProcessBuilder(List<String> command) {
+        ProcessBuilder processBuilder = new ProcessBuilder(command);
+        String libraryPath = processBuilder.environment().get("LD_LIBRARY_PATH");
+        if (libraryPath != null) {
+            List<String> filteredPaths = new ArrayList<>();
+            for (String path : libraryPath.split(File.pathSeparator)) {
+                if (!path.contains("/.vscode/extensions/")
+                    && !path.contains("/.vscode-server/extensions/")
+                    && !path.contains("/.vscode-insiders/extensions/")) {
+                    filteredPaths.add(path);
+                }
+            }
+            if (filteredPaths.isEmpty()) {
+                processBuilder.environment().remove("LD_LIBRARY_PATH");
+            } else {
+                processBuilder.environment().put("LD_LIBRARY_PATH", String.join(File.pathSeparator, filteredPaths));
+            }
+        }
+        return processBuilder;
+    }
+
     public static boolean isTyrAvailable() {
         try {
-            Process process = new ProcessBuilder(tyrExecutable)
+            Process process = createProcessBuilder(List.of(tyrExecutable))
                 .redirectErrorStream(true)
                 .start();
             int exitCode = process.waitFor();
@@ -47,10 +73,8 @@ public class TyrCompilerProxy {
 
         try {
             Path tempFile = createTempFile(uri, content);
-            Process process = new ProcessBuilder(
-                tyrExecutable,
-                "test",
-                tempFile.toString()
+            Process process = createProcessBuilder(
+                List.of(tyrExecutable, "test", tempFile.toString())
             ).redirectErrorStream(true).start();
 
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -61,7 +85,7 @@ public class TyrCompilerProxy {
             }
             return null;
         } catch (Exception e) {
-            System.err.println("[ERROR] Fehler beim Aufruf des Tyr-Compilers: " + e.getMessage());
+            System.err.println("[ERROR] Error calling Tyr compiler: " + e.getMessage());
             return null;
         }
     }
@@ -79,7 +103,7 @@ public class TyrCompilerProxy {
             try {
                 Files.deleteIfExists(file);
             } catch (IOException e) {
-                System.err.println("[WARN] Konnte Temp-Datei nicht loeschen: " + file);
+                System.err.println("[WARN] Could not delete temp file: " + file);
             }
         });
         tempFiles.clear();
