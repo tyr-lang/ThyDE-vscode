@@ -14,6 +14,7 @@ export function activate(context: vscode.ExtensionContext) {
     // 👇 Konfiguration laden
     const serverConfig = vscode.workspace.getConfiguration('thyde.server');
     const compilerConfig = vscode.workspace.getConfiguration('thyde.compiler');
+    const testConfig = vscode.workspace.getConfiguration('thyde.test');
 
     const serverPath = path.join(
         context.extensionPath,
@@ -22,6 +23,7 @@ export function activate(context: vscode.ExtensionContext) {
     const compilerPath = compilerConfig.get<string>('path', 'tyr');
     const compilerEnabled = compilerConfig.get<boolean>('enabled', true);
     const javaArgs = serverConfig.get<string[]>('javaArgs', ['-Dfile.encoding=UTF-8']);
+    const autoExecuteTests = testConfig.get<boolean>('autoExecute', true);
 
     // 👇 Prüfe, ob Server-JAR existiert
     if (!fs.existsSync(serverPath)) {
@@ -67,7 +69,8 @@ export function activate(context: vscode.ExtensionContext) {
         },
         initializationOptions: {
             compilerPath: compilerPath,
-            compilerEnabled: compilerEnabled
+            compilerEnabled: compilerEnabled,
+            autoExecuteTests: autoExecuteTests
         }
     };
 
@@ -93,6 +96,22 @@ export function activate(context: vscode.ExtensionContext) {
             if (client) {
                 outputChannel.appendLine('[INFO] Starte Server neu...');
                 client.restart();
+            }
+        })
+    );
+
+    // 👇 Befehl zum erneuten Ausführen von Tests (von CodeLens)
+    context.subscriptions.push(
+        vscode.commands.registerCommand('thyde.runTest', async (testFullName?: string) => {
+            const editor = vscode.window.activeTextEditor;
+            if (!editor || editor.document.languageId !== 'tyr') {
+                vscode.window.showWarningMessage('Kein Tyr-Dokument aktiv.');
+                return;
+            }
+            const uri = editor.document.uri.toString();
+            outputChannel.appendLine(`[INFO] Führe Tests erneut aus für: ${uri}${testFullName ? ' (' + testFullName + ')' : ''}`);
+            if (client) {
+                client.sendNotification('thyde/runTests', { uri });
             }
         })
     );

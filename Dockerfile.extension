@@ -1,17 +1,35 @@
 # Dockerfile für VS Code Extension Build
-# Enthält Node.js 20 + OpenJDK 17 + Maven + vsce
+# Enthält Node.js 20 + OpenJDK 21 + Maven + vsce
+# Uses eclipse-temurin:21-jdk-jammy as base which already has Java 21
 
-FROM node:20-bookworm
+FROM eclipse-temurin:21-jdk-jammy
 
 WORKDIR /workspace
 
-# Install OpenJDK 17 and Maven
+# Install Node.js 20 and npm
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    openjdk-17-jdk \
-    maven \
-    git \
+    curl \
+    ca-certificates \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
+
+# Install Maven and git
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends maven git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install vsce globally
+RUN npm install -g vsce
+
+# JAVA_HOME is already set by the base image to /opt/java/openjdk
+# Verify it's in PATH
+ENV PATH="${JAVA_HOME}/bin:${PATH}"
+
+COPY . /workspace
+
+WORKDIR /workspace
 
 # Install vsce globally
 RUN npm install -g vsce

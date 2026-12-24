@@ -7,17 +7,18 @@
 SHELL := /bin/bash
 
 # Farbcodes
-GREEN := \033[0;32m
-YELLOW := \033[1;33m
-RED := \033[0;31m
-NC := \033[0m
+GREEN := $(shell printf '\033[0;32m')
+YELLOW := $(shell printf '\033[1;33m')
+RED := $(shell printf '\033[0;31m')
+NC := $(shell printf '\033[0m')
 
 # Docker Konfiguration
-MAVEN_IMAGE := maven:3-openjdk-17
+MAVEN_IMAGE := maven:3-eclipse-temurin-21
 BUILDER_IMAGE := thyde-builder
 BUILDER_DOCKERFILE := Dockerfile.extension
 MAVEN_CACHE_VOLUME := vscPlugin_maven_cache
 NPM_CACHE_VOLUME := vscPlugin_npm_cache
+JAVA_VERSION := 21
 
 # Standard-Ziel
 help:
@@ -73,8 +74,10 @@ build-java: ensure-keystore
 		-v "$(shell pwd)/server:/workspace/server" \
 		-v /tmp/vscPlugin_m2_cache:/home/user/.m2 \
 		$(MAVEN_IMAGE) \
-		sh -c "cd /workspace/server && \
-			mvn clean package -q -DskipTests -Dskip.signing=true"
+		sh -c "mkdir -p /home/user/.m2 && \
+			cd /workspace/server && \
+			mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q -Dmaven.repo.local=/home/user/.m2 && \
+			mvn clean package -q -DskipTests -Dskip.signing=true -Dmaven.repo.local=/home/user/.m2"
 	@echo ""
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
 	@echo "   JAR: server/thyde-lsp-server.jar"
@@ -106,6 +109,7 @@ build-extension: ensure-keystore
 		sh -c "cp -r /workspace /tmp/build && \
 			mkdir -p /tmp/build/server/target && \
 			cd /tmp/build/server && \
+			mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q -Dmaven.repo.local=/tmp/m2-cache && \
 			mvn clean package -q -DskipTests -Dskip.signing=true -Dmaven.repo.local=/tmp/m2-cache && \
 			cd /tmp/build && \
 			export npm_config_cache=/tmp/npm-cache && \
@@ -162,6 +166,7 @@ build-release: ensure-keystore
 		sh -c "cp -r /workspace /tmp/build && \
 			mkdir -p /tmp/build/server/target && \
 			cd /tmp/build/server && \
+			mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q -Dmaven.repo.local=/tmp/m2-cache && \
 			mvn clean package -q -DskipTests -Dskip.signing=false -Dmaven.repo.local=/tmp/m2-cache && \
 			cd /tmp/build && \
 			export npm_config_cache=/tmp/npm-cache && \
@@ -184,6 +189,8 @@ build-no-cache:
 	fi
 	docker volume rm $(MAVEN_CACHE_VOLUME) 2>/dev/null || true
 	docker volume rm $(NPM_CACHE_VOLUME) 2>/dev/null || true
+	docker rmi $(BUILDER_IMAGE) 2>/dev/null || true
+	docker pull $(MAVEN_IMAGE)
 	$(MAKE) build-java
 	@echo ""
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
@@ -198,12 +205,14 @@ clean:
 	@echo "$(GREEN)✅ Bereinigung abgeschlossen!$(NC)"
 
 clean-all:
-	@echo "$(YELLOW)🧹 Bereinige alles (inkl. Docker Volumes)...$(NC)"
+	@echo "$(YELLOW)🧹 Bereinige alles (inkl. Docker Volumes und Images)...$(NC)"
 	-rm -rf server/target server/META-INF out server/thyde-lsp-server.jar *.vsix
 	@if command -v docker > /dev/null 2>&1; then \
 		docker volume rm $(MAVEN_CACHE_VOLUME) 2>/dev/null || true; \
 		docker volume rm $(NPM_CACHE_VOLUME) 2>/dev/null || true; \
-		docker system prune -f 2>/dev/null || true; \
+		docker rmi $(BUILDER_IMAGE) 2>/dev/null || true; \
+		docker rmi $(MAVEN_IMAGE) 2>/dev/null || true; \
+		docker system prune -a -f 2>/dev/null || true; \
 	fi
 	@echo "$(GREEN)✅ Komplette Bereinigung abgeschlossen!$(NC)"
 

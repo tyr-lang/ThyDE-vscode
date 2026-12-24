@@ -46,12 +46,11 @@
         </dependency>
         
         <!-- Tyr Tooling SDK for reading AAST files -->
+        <!-- Installed into local repo by Makefile/build.sh before build -->
         <dependency>
             <groupId>tyr.tooling</groupId>
             <artifactId>sdk</artifactId>
             <version>1.0</version>
-            <scope>system</scope>
-            <systemPath>${project.basedir}/lib/tyr.tooling.sdk.jar</systemPath>
         </dependency>
     </dependencies>
 

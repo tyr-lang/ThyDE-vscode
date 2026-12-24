@@ -77,12 +77,20 @@
                     "type": "array",
                     "default": ["-Dfile.encoding=UTF-8"],
                     "description": "Zusätzliche JVM-Argumente"
+                },
+                "thyde.test.autoExecute": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Tests automatisch ausführen beim Öffnen/Speichern von Dateien"
                 }
             }
         },
         "commands": [{
             "command": "thyde.restartServer",
             "title": "ThyDE: Language Server neu starten"
+        }, {
+            "command": "thyde.runTest",
+            "title": "ThyDE: Tests erneut ausführen"
         }]
     }
 }

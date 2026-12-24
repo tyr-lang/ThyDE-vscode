@@ -2,6 +2,7 @@ package org.thyde.lsp;
 
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.services.*;
 import org.thyde.lsp.handlers.*;
 
@@ -25,11 +26,22 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
 
     @Override
     public CompletableFuture<InitializeResult> initialize(InitializeParams params) {
+        // Read autoExecute from initialization options
+        Object initOptions = params.getInitializationOptions();
+        if (initOptions instanceof java.util.Map) {
+            java.util.Map<?, ?> options = (java.util.Map<?, ?>) initOptions;
+            Object autoExecute = options.get("autoExecuteTests");
+            if (autoExecute instanceof Boolean) {
+                testHandler.setAutoExecute((Boolean) autoExecute);
+            }
+        }
+
         ServerCapabilities capabilities = new ServerCapabilities();
         capabilities.setTextDocumentSync(TextDocumentSyncKind.Incremental);
         capabilities.setCompletionProvider(new CompletionOptions(true, List.of(".", " ")));
         capabilities.setHoverProvider(true);
         capabilities.setDefinitionProvider(true);
+        capabilities.setCodeLensProvider(new CodeLensOptions(false));
 
         TextDocumentSyncOptions syncOptions = new TextDocumentSyncOptions();
         syncOptions.setOpenClose(true);
@@ -69,7 +81,7 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
         diagnosticHandler.didOpen(params);
         testHandler.cacheDocument(uri, text);
         
-        if (text.contains("test ")) {
+        if (testHandler.isAutoExecute() && text.contains("test ")) {
             testHandler.runTestsForDocument(uri, text, getProjectRoot(uri));
         }
     }
@@ -99,7 +111,7 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
         
         diagnosticHandler.didSave(params);
         
-        if (text != null && text.contains("test ")) {
+        if (testHandler.isAutoExecute() && text != null && text.contains("test ")) {
             testHandler.runTestsForDocument(uri, text, getProjectRoot(uri));
         }
     }
@@ -152,5 +164,39 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
             params.getTextDocument(),
             params.getPosition()
         ));
+    }
+
+    @Override
+    public CompletableFuture<List<? extends CodeLens>> codeLens(CodeLensParams params) {
+        String uri = params.getTextDocument().getUri();
+        return CompletableFuture.completedFuture(testHandler.getCodeLenses(uri));
+    }
+
+    /**
+     * Params for the thyde/runTests custom notification.
+     */
+    public static class RunTestsParams {
+        private String uri;
+
+        public String getUri() {
+            return uri;
+        }
+
+        public void setUri(String uri) {
+            this.uri = uri;
+        }
+    }
+
+    /**
+     * Custom notification to trigger test re-run for a document.
+     * Sent by the client when the user clicks a test CodeLens.
+     */
+    @JsonNotification("thyde/runTests")
+    public void runTestsNotification(RunTestsParams params) {
+        String uri = params.getUri();
+        String text = diagnosticHandler.getDocumentContent(uri);
+        if (text != null) {
+            testHandler.runTestsForDocument(uri, text, getProjectRoot(uri));
+        }
     }
 }
