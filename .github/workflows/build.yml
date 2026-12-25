@@ -128,7 +128,7 @@ jobs:
 
       # Upload artifacts
       - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: thyde-extension
           path: |
@@ -144,7 +144,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Download Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: thyde-extension
           path: .
@@ -154,4 +154,4 @@ jobs:
         with:
           pat: ${{ secrets.PUBLISHER_TOKEN }}
           registryUrl: https://marketplace.visualstudio.com
-          packagePath: thyde.vsix
+          extensionFile: thyde.vsix
