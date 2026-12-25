@@ -12,11 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Setup Java 17 for building the language server
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      # Setup Java 21 for building the language server (POM targets Java 21)
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       # Setup Node.js for VS Code extension
@@ -45,9 +45,14 @@ jobs:
       - name: Install npm dependencies
         run: npm install
 
+      # Install Tyr Tooling SDK into the local Maven repository
+      # (the server depends on tyr.tooling:sdk:1.0 from lib/tyr.tooling.sdk.jar)
+      - name: Install Tyr Tooling SDK
+        run: cd server && mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q
+
       # Build Java Language Server (Fat JAR)
       - name: Build Java Language Server
-        run: cd server && mvn clean package -q -DskipTests
+        run: cd server && mvn clean package -q -DskipTests -Dskip.signing=true
 
       # Copy JAR to server directory
       - name: Copy Server JAR
@@ -146,21 +151,21 @@ jobs:
         run: |
           echo "🧪 Führe Language Server Integrationstests aus..."
           # Starte Server im Hintergrund
-          java -jar server/thyde-lsp-server.jar &
-          SERVER_PID=$$
+          tail -f /dev/null | java -jar server/thyde-lsp-server.jar &
+          SERVER_PID=$!
           
           # Warte auf Server-Start
           sleep 3
           
           # Prüfe, ob Server läuft
-          if kill -0 $$SERVER_PID 2>/dev/null; then
-            echo "✅ Language Server läuft (PID: $$SERVER_PID)"
+          if kill -0 $SERVER_PID 2>/dev/null; then
+            echo "✅ Language Server läuft (PID: $SERVER_PID)"
             
             # Prüfe Testprojekte
             if [ -d "test-projects" ]; then
               echo "📁 Testprojekte gefunden:"
               find test-projects -name "*.tyr" | while read file; do
-                echo "  - Test: $$file"
+                echo "  - Test: $file"
               done
             fi
           else
@@ -169,7 +174,7 @@ jobs:
           fi
           
           # Beende Server
-          kill $$SERVER_PID 2>/dev/null || true
+          kill $SERVER_PID 2>/dev/null || true
 
       # Create VSIX package
       - name: Create VSIX Package
