@@ -19,6 +19,7 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     private final DefinitionHandler definitionHandler = new DefinitionHandler();
     private final TestHandler testHandler = new TestHandler();
     private final SemanticTokensHandler semanticTokensHandler = new SemanticTokensHandler();
+    private final DocumentSymbolHandler documentSymbolHandler = new DocumentSymbolHandler();
 
     public void connect(ThydeLanguageClient client) {
         this.client = client;
@@ -56,6 +57,7 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
         capabilities.setCompletionProvider(new CompletionOptions(true, List.of(".", " ")));
         capabilities.setHoverProvider(true);
         capabilities.setDefinitionProvider(true);
+        capabilities.setDocumentSymbolProvider(true);
         capabilities.setCodeLensProvider(new CodeLensOptions(false));
         // Semantic tokens handled via custom thyde/semanticTokens/full request
         // to avoid LSP4J 1.0.0 dispatching issues with standard LSP method.
@@ -136,8 +138,6 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
                 ThydeLanguageClient.SemanticTokensNotificationParams params =
                     new ThydeLanguageClient.SemanticTokensNotificationParams(uri, tokens.getData());
                 client.semanticTokens(params);
-                System.err.println("[DEBUG] Pushed semantic tokens for: " + uri
-                    + " (" + tokens.getData().size() + " values)");
             }
         } catch (Exception e) {
             System.err.println("[ERROR] Failed to push semantic tokens for " + uri + ": " + e.getMessage());
@@ -216,6 +216,20 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     }
 
     @Override
+    public CompletableFuture<List<Either<SymbolInformation, DocumentSymbol>>> documentSymbol(DocumentSymbolParams params) {
+        String uri = params.getTextDocument().getUri();
+        String projectRoot = getProjectRoot(uri);
+        String documentText = diagnosticHandler.getDocumentContent(uri);
+        System.err.println("[DEBUG] documentSymbol requested: " + uri + ", projectRoot: " + projectRoot
+            + ", textLength: " + (documentText == null ? "null" : documentText.length()));
+        List<DocumentSymbol> symbols = documentSymbolHandler.getDocumentSymbols(uri, projectRoot, documentText);
+        System.err.println("[DEBUG] documentSymbol result: " + symbols.size() + " symbols for " + uri);
+        return CompletableFuture.completedFuture(symbols.stream()
+            .map(s -> Either.<SymbolInformation, DocumentSymbol>forRight(s))
+            .collect(java.util.stream.Collectors.toList()));
+    }
+
+    @Override
     public CompletableFuture<List<? extends CodeLens>> codeLens(CodeLensParams params) {
         String uri = params.getTextDocument().getUri();
         System.err.println("[DEBUG] codeLens requested: " + uri);
@@ -239,13 +253,10 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
 
     private CompletableFuture<SemanticTokens> handleSemanticTokensFull(SemanticTokensParams params) {
         String uri = params.getTextDocument().getUri();
-        System.err.println("[DEBUG] semanticTokensFull called for: " + uri);
         String projectRoot = getProjectRoot(uri);
         String documentText = diagnosticHandler.getDocumentContent(uri);
-        System.err.println("[DEBUG] documentText length: " + (documentText != null ? documentText.length() : "null"));
         java.util.Map<String, Integer> testStatuses = testHandler.getTestStatuses(uri);
         SemanticTokens result = semanticTokensHandler.computeSemanticTokens(uri, projectRoot, documentText, testStatuses);
-        System.err.println("[DEBUG] semantic tokens data size: " + (result.getData() != null ? result.getData().size() : "null"));
         return CompletableFuture.completedFuture(result);
     }
 

@@ -267,10 +267,8 @@ public class SemanticTokensHandler {
         // Regions cover only the NAME position of each definition, found by
         // searching the source text from the node's begin position.
         List<Region> regions = buildRegionMap(uri, projectRoot, lines);
-        System.err.println("[DEBUG] AAST regions: " + regions.size());
 
         tokenizeDocument(documentText, regions, tokens, lines, testStatuses);
-        System.err.println("[DEBUG] Tokenized " + tokens.size() + " tokens");
 
         tokens.sort(Comparator.comparingInt((SemanticTokenInfo t) -> t.line)
                              .thenComparingInt(t -> t.startChar));

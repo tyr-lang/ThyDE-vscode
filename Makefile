@@ -2,7 +2,7 @@
 # Ermöglicht einfaches Bauen mit Docker (ohne Host-Maven oder npm)
 # Build-Artefakte werden über Volume-Mounting direkt auf dem Host gespeichert
 
-.PHONY: help build build-java build-extension build-and-run build-release integration-test semantic-test clean docker-build docker-up
+.PHONY: help build build-java build-extension build-and-run build-release integration-test unit-test clean docker-build docker-up
 
 SHELL := /bin/bash
 
@@ -20,6 +20,10 @@ MAVEN_CACHE_VOLUME := vscPlugin_maven_cache
 NPM_CACHE_VOLUME := vscPlugin_npm_cache
 JAVA_VERSION := 21
 
+# Extension version from package.json, used to install exactly the VSIX
+# that was just built (stale VSIX files of older versions may exist).
+EXT_VERSION := $(shell sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -1)
+
 # Standard-Ziel
 help:
 	@echo "ThyDE Plugin Makefile (Docker-basiert)"
@@ -30,8 +34,8 @@ help:
 	@echo "  make build-extension - Baut komplette VS Code Extension (.vsix)"
 	@echo "  make build-and-run   - Baut Extension und lädt sie in VS Code"
 	@echo "  make build-release   - Baut signierte Release-Version (erfordert Keystore!)"
-	@echo "  make integration-test- Führt Tyr/LSP Integrationstests aus"
-	@echo "  make semantic-test     - Führt Semantic Tokens Tests aus"
+	@echo "  make unit-test         - Führt Unit Tests aus"
+	@echo "  make integration-test  - Führt Tyr/LSP Integrationstests aus"
 	@echo "  make build-no-cache  - Baut mit frischem Maven Cache"
 	@echo ""
 	@echo "🧹 Bereinigung:"
@@ -45,12 +49,12 @@ build: build-java
 # Keystore Setup - erstellt Dev-Keystore falls nicht vorhanden
 ensure-keystore:
 	@if [ ! -f server/signing/keystore.jks ]; then \
-		echo "$(YELLOW)🔐 Keystore nicht gefunden. Erstelle Development-Keystore...$(NC)"; \
+		echo "Keystore not found. Creating development keystore..."; \
 		mkdir -p server/signing; \
 		keytool -genkeypair -alias thyde -keyalg RSA -keysize 2048 -validity 3650 \
 			-keystore server/signing/keystore.jks -storepass changeit -keypass changeit \
 			-dname "CN=ThyDE Dev, OU=Dev, O=ThyDE, L=Test, ST=Test, C=DE" -noprompt; \
-		echo "$(GREEN)✅ Development-Keystore erstellt in server/signing/keystore.jks$(NC)"; \
+		echo "Development keystore created in server/signing/keystore.jks"; \
 	fi
 
 # Java Build mit Docker (ohne Host-Maven/npm)
@@ -84,36 +88,32 @@ build-java: ensure-keystore
 	@echo "$(GREEN)✅ Build abgeschlossen!$(NC)"
 	@echo "   JAR: server/thyde-lsp-server.jar"
 
+# Unit Tests (Handler-Logik ohne LSP-Server)
+unit-test:
+	@echo "$(GREEN)⚡ Führe Unit Tests aus...$(NC)"
+	cd server && \
+		mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q && \
+		mvn test -Dtest='SemanticTokensHandlerTest,DocumentSymbolHandlerTest' -Dskip.signing=true
+
 # Integrationstests mit echtem Tyr Compiler und LSP-Server
 integration-test:
 	@echo "$(GREEN)⚡ Führe Tyr/LSP Integrationstests aus...$(NC)"
 	cd server && \
 		mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q && \
-		mvn test -Dtest='TestExecutionIntegrationTest,SemanticTokensHandlerTest,SemanticTokensIntegrationTest' -Dskip.signing=true
-
-# Nur Semantic Tokens Tests
-semantic-test:
-	@echo "$(GREEN)⚡ Führe Semantic Tokens Tests aus...$(NC)"
-	cd server && \
-		mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q && \
-		mvn test -Dtest='SemanticTokensHandlerTest,SemanticTokensIntegrationTest' -Dskip.signing=true
+		mvn test -Dtest='TestExecutionIntegrationTest,SemanticTokensIntegrationTest,DocumentSymbolIntegrationTest' -Dskip.signing=true
 
 # Komplette VS Code Extension bauen (inkl. Java Server + TypeScript + .vsix)
 build-extension: ensure-keystore
-	@echo "$(GREEN)📦 Baue komplette VS Code Extension...$(NC)"
-	@echo ""
+	@echo "Building VS Code extension..."
 	@if ! command -v docker > /dev/null 2>&1; then \
-		echo "$(RED)❌ docker nicht gefunden. Installiere Docker.$(NC)"; \
+		echo "Error: docker not found. Install Docker."; \
 		exit 1; \
 	fi
-	# Baue Builder-Image falls nicht vorhanden
 	@if ! docker image inspect $(BUILDER_IMAGE) > /dev/null 2>&1; then \
-		echo "$(YELLOW)🐳 Baue Builder-Image...$(NC)"; \
+		echo "Building builder image..."; \
 		docker build -t $(BUILDER_IMAGE) -f $(BUILDER_DOCKERFILE) .; \
 	fi
 	@mkdir -p /tmp/vscPlugin_m2_cache /tmp/vscPlugin_npm_cache
-	# Copy source to container, build in temp, copy artifacts back
-	# Use current user to ensure proper file permissions
 	@USER_ID=$$(id -u); \
 	GROUP_ID=$$(id -g); \
 	docker run --rm \
@@ -129,25 +129,25 @@ build-extension: ensure-keystore
 			mvn clean package -q -DskipTests -Dskip.signing=true -Dmaven.repo.local=/tmp/m2-cache && \
 			cd /tmp/build && \
 			export npm_config_cache=/tmp/npm-cache && \
-			npm install && \
+			npm install --no-audit --no-fund && \
 			npm run compile && \
 			npx vsce package && \
 			cp /tmp/build/*.vsix /workspace/ && \
 			cp /tmp/build/server/target/thyde-lsp-server.jar /workspace/server/"
-	@echo ""
-	@echo "$(GREEN)✅ Extension Build abgeschlossen!$(NC)"
-	@echo "   VSIX: thyde-*.vsix"
+	@echo "Extension build finished."
+	@echo "   VSIX: thyde-$(EXT_VERSION).vsix"
 
-# Baut Extension und lädt sie direkt in VS Code
+# Build the extension and install exactly the VSIX matching package.json,
+# so stale VSIX files of older versions are never installed by accident.
 build-and-run: build-extension
 	@echo ""
-	@VIX_FILE=$$(ls thyde-*.vsix 2>/dev/null | head -1); \
-	if [ -n "$$VIX_FILE" ]; then \
-		echo "$(GREEN)📥 Installiere Extension in VS Code...$(NC)"; \
-		code --install-extension "$$VIX_FILE"; \
-		echo "$(GREEN)✅ Extension geladen! Starte VS Code oder lade Extension neu.$(NC)"; \
+	@if [ -f "thyde-$(EXT_VERSION).vsix" ]; then \
+		echo "Installing thyde-$(EXT_VERSION).vsix..."; \
+		code --install-extension "thyde-$(EXT_VERSION).vsix"; \
+		echo "Extension installed. Reload the VS Code window."; \
 	else \
-		echo "$(RED)❌ Keine VSIX-Datei gefunden. Build fehlerhaft?$(NC)"; \
+		echo "Error: thyde-$(EXT_VERSION).vsix not found. Build failed?"; \
+		ls thyde-*.vsix 2>/dev/null; \
 		false; \
 	fi
 
@@ -266,20 +266,18 @@ docker-up:
 
 # VS Code Development
 vscode: build-extension
-	@echo "$(GREEN)🎨 Starte VS Code für Development...$(NC)"
-	@echo ""
+	@echo "Starting VS Code for development..."
 	@if ! command -v code > /dev/null 2>&1; then \
-		echo "$(RED)❌ code (VS Code) nicht gefunden. Installiere VS Code.$(NC)"; \
+		echo "Error: code (VS Code) not found. Install VS Code."; \
 		exit 1; \
 	fi
-	@VIX_FILE=$$(ls thyde-*.vsix 2>/dev/null | head -1); \
-	if [ -n "$$VIX_FILE" ]; then \
-		echo "$(GREEN)📥 Installiere Extension in VS Code...$(NC)"; \
-		code --install-extension "$$VIX_FILE"; \
-		echo "$(GREEN)✅ Extension geladen! Starte VS Code.$(NC)"; \
+	@if [ -f "thyde-$(EXT_VERSION).vsix" ]; then \
+		echo "Installing thyde-$(EXT_VERSION).vsix..."; \
+		code --install-extension "thyde-$(EXT_VERSION).vsix"; \
+		echo "Extension installed. Starting VS Code."; \
 		code .; \
 	else \
-		echo "$(RED)❌ Keine VSIX-Datei gefunden. Build fehlerhaft?$(NC)"; \
+		echo "Error: thyde-$(EXT_VERSION).vsix not found. Build failed?"; \
 		false; \
 	fi
 

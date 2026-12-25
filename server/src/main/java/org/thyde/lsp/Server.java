@@ -21,12 +21,25 @@ public class Server {
         ThydeLanguageClient client = launcher.getRemoteProxy();
         server.connect(client);
 
-        System.err.println("ThyDE Language Server v0.1.23 started.");
+        System.err.println("ThyDE Language Server v0.1.24 started from " + jarPath());
         if (!TyrCompilerProxy.isTyrAvailable()) {
             System.err.println("[WARN] Tyr compiler ('tyr') not found. Error detection disabled.");
         }
 
         Future<?> future = launcher.startListening();
         future.get(); // Blockiert, bis Server beendet wird
+    }
+
+    /**
+     * Absolute path of the JAR this server was started from, so the log shows
+     * unambiguously which build is running.
+     */
+    private static String jarPath() {
+        try {
+            return new java.io.File(Server.class.getProtectionDomain().getCodeSource()
+                .getLocation().toURI()).getAbsolutePath();
+        } catch (Exception e) {
+            return "unknown location";
+        }
     }
 }
