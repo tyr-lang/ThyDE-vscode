@@ -261,8 +261,10 @@ docker-up:
 		-v "$(shell pwd)/server:/workspace/server" \
 		-v /tmp/vscPlugin_m2_cache:/home/user/.m2 \
 		$(MAVEN_IMAGE) \
-		sh -c "cd /workspace/server && \
-			mvn clean package -q -DskipTests -Dskip.signing=true"
+		sh -c "mkdir -p /home/user/.m2 && \
+			cd /workspace/server && \
+			mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q -Dmaven.repo.local=/home/user/.m2 && \
+			mvn clean package -q -DskipTests -Dskip.signing=true -Dmaven.repo.local=/home/user/.m2"
 
 # VS Code Development
 vscode: build-extension

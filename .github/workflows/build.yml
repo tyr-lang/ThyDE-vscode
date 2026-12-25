@@ -10,7 +10,7 @@ jobs:
     name: Build and Package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Setup Java 21 for building the language server (POM targets Java 21)
       - name: Setup Java 21
@@ -19,15 +19,15 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      # Setup Node.js for VS Code extension
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      # Setup Node.js for VS Code extension (Node 20 is deprecated on runners)
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
 
       # Cache Maven dependencies
       - name: Cache Maven dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.m2
           key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
@@ -35,7 +35,7 @@ jobs:
 
       # Cache npm dependencies
       - name: Cache npm dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
@@ -45,10 +45,15 @@ jobs:
       - name: Install npm dependencies
         run: npm install
 
-      # Install Tyr Tooling SDK into the local Maven repository
-      # (the server depends on tyr.tooling:sdk:1.0 from lib/tyr.tooling.sdk.jar)
+      # Install Tyr Tooling SDK into the local Maven repository.
+      # Copies jar + minimal POM directly instead of invoking maven-install-plugin,
+      # which takes minutes on a cold cache. Verified equivalent to install-file.
       - name: Install Tyr Tooling SDK
-        run: cd server && mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q
+        run: |
+          SDK_DIR="$HOME/.m2/repository/tyr/tooling/sdk/1.0"
+          mkdir -p "$SDK_DIR"
+          cp server/lib/tyr.tooling.sdk.jar "$SDK_DIR/sdk-1.0.jar"
+          printf '%s' '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>tyr.tooling</groupId><artifactId>sdk</artifactId><version>1.0</version></project>' > "$SDK_DIR/sdk-1.0.pom"
 
       # Build Java Language Server (Fat JAR)
       - name: Build Java Language Server
@@ -136,7 +141,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/master'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Download Artifacts
         uses: actions/download-artifact@v4

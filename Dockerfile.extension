@@ -1,17 +1,17 @@
 # Dockerfile für VS Code Extension Build
-# Enthält Node.js 20 + OpenJDK 21 + Maven + vsce
+# Enthält Node.js 24 + OpenJDK 21 + Maven + vsce
 # Uses eclipse-temurin:21-jdk-jammy as base which already has Java 21
 
 FROM eclipse-temurin:21-jdk-jammy
 
 WORKDIR /workspace
 
-# Install Node.js 20 and npm
+# Install Node.js 24 and npm
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
