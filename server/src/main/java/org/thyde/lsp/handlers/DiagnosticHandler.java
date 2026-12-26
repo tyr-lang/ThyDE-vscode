@@ -2,22 +2,28 @@ package org.thyde.lsp.handlers;
 
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.services.LanguageClient;
+import org.thyde.lsp.CompilerErrorParser;
 import org.thyde.lsp.MockTyrParser;
+import org.thyde.lsp.ProjectUtils;
 import org.thyde.lsp.TyrCompilerProxy;
 
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.regex.*;
+import java.util.function.Consumer;
 
 public class DiagnosticHandler {
     private LanguageClient client;
     private final Map<String, String> documentCache = new HashMap<>();
-    private static final Pattern ERROR_PATTERN = Pattern.compile(
-        "error:\\s*(?<message>.+?)\\s*at\\s*line\\s*(?<line>\\d+),\\s*column\\s*(?<column>\\d+)"
-    );
+    private Consumer<String> onCompileSuccess;
 
     public void setClient(LanguageClient client) {
         this.client = client;
+    }
+
+    /** Called with the document URI whenever a project compilation succeeds. */
+    public void setOnCompileSuccess(Consumer<String> onCompileSuccess) {
+        this.onCompileSuccess = onCompileSuccess;
     }
 
     public void didOpen(DidOpenTextDocumentParams params) {
@@ -51,63 +57,33 @@ public class DiagnosticHandler {
         if (text == null) return;
 
         List<Diagnostic> diagnostics = new ArrayList<>();
+        boolean compiled = false;
 
         if (TyrCompilerProxy.isTyrAvailable()) {
-            String errorOutput = TyrCompilerProxy.checkSyntax(uri, text);
-            if (errorOutput != null) {
-                diagnostics.addAll(parseCompilerErrors(errorOutput));
-            }
-        }
+            try {
+                Path filePath = Paths.get(new java.net.URI(uri));
+                Path projectRoot = ProjectUtils.findProjectRoot(filePath);
+                String targetFileName = filePath.getFileName().toString();
 
-        if (diagnostics.isEmpty()) {
-            diagnostics.addAll(simpleSyntaxCheck(text));
+                // Build with AAST: checks compilation and refreshes the AAST
+                // and lowering that tests subsequently reuse with --reuse-tl.
+                TyrCompilerProxy.CompileResult result =
+                    TyrCompilerProxy.buildProject(projectRoot.toString());
+
+                List<Diagnostic> allErrors = CompilerErrorParser.parse(result.output, null);
+                boolean hasErrors = !allErrors.isEmpty() || result.output.contains("[error]");
+                compiled = !hasErrors;
+
+                diagnostics.addAll(CompilerErrorParser.parse(result.output, targetFileName));
+            } catch (Exception e) {
+                System.err.println("[ERROR] Error during compilation check for " + uri + ": " + e.getMessage());
+            }
         }
 
         client.publishDiagnostics(new PublishDiagnosticsParams(uri, diagnostics));
-    }
-
-    private List<Diagnostic> parseCompilerErrors(String errorOutput) {
-        List<Diagnostic> diagnostics = new ArrayList<>();
-        Matcher matcher = ERROR_PATTERN.matcher(errorOutput);
-
-        while (matcher.find()) {
-            String message = matcher.group("message");
-            int line = Integer.parseInt(matcher.group("line")) - 1;
-            int column = Integer.parseInt(matcher.group("column")) - 1;
-
-            Diagnostic diagnostic = new Diagnostic();
-            diagnostic.setRange(new Range(
-                new Position(line, column),
-                new Position(line, column + 1)
-            ));
-            diagnostic.setMessage(message);
-            diagnostic.setSeverity(DiagnosticSeverity.Error);
-            diagnostic.setSource("Tyr Compiler");
-            diagnostics.add(diagnostic);
+        if (compiled && onCompileSuccess != null) {
+            onCompileSuccess.accept(uri);
         }
-        return diagnostics;
-    }
-
-    private List<Diagnostic> simpleSyntaxCheck(String text) {
-        List<Diagnostic> diagnostics = new ArrayList<>();
-        String[] lines = text.split("\n");
-
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i].trim();
-            if ((line.startsWith("let ") || line.startsWith("fun ")) && !line.endsWith(";")) {
-                int endPos = line.length();
-                Diagnostic diagnostic = new Diagnostic();
-                diagnostic.setRange(new Range(
-                    new Position(i, endPos),
-                    new Position(i, endPos + 1)
-                ));
-                diagnostic.setMessage("Missing semicolon");
-                diagnostic.setSeverity(DiagnosticSeverity.Warning);
-                diagnostic.setSource("ThyDE");
-                diagnostics.add(diagnostic);
-            }
-        }
-        return diagnostics;
     }
 
     private String applyChanges(DidChangeTextDocumentParams params) {
@@ -132,7 +108,7 @@ public class DiagnosticHandler {
         }
         return offset + position.getCharacter();
     }
-    
+
     public String getDocumentContent(String uri) {
         return documentCache.get(uri);
     }

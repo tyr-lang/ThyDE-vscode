@@ -11,6 +11,7 @@ server/target/
 # Tyr Compiler artifacts
 *.tl
 out.tl
+out.*.sg
 .draupnir/
 
 # Test outputs

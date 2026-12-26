@@ -2,6 +2,7 @@ package org.thyde.lsp.handlers;
 
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.services.LanguageClient;
+import org.thyde.lsp.CompilerErrorParser;
 import org.thyde.lsp.TyrCompilerProxy;
 import org.thyde.lsp.TestResultParser;
 import org.thyde.lsp.TestResultParser.TestCase;
@@ -27,10 +28,15 @@ public class TestHandler {
     private volatile boolean autoExecute = true;
     // Callback to trigger semantic token re-push after tests complete
     private java.util.function.Consumer<String> onTestsCompleted;
+    // Retains test execution output and provides hover for test tokens
+    private final TestHoverHandler testHoverHandler = new TestHoverHandler();
+    // Serializes test runs per project: tyr shares out.tl/out.aast.sg inside
+    // the project directory, so concurrent runs would interfere with each other.
+    private final Map<String, Object> projectLocks = new ConcurrentHashMap<>();
 
-    // Matches tyr test output: [error] @ <file> from <line>:<col> until <line>:<col>
-    private static final Pattern COMPILE_ERROR_PATTERN = Pattern.compile(
-        "\\[error\\]\\s+@\\s+(?<file>.+?)\\s+from\\s+(?<startLine>\\d+):(?<startCol>\\d+)\\s+until\\s+(?<endLine>\\d+):(?<endCol>\\d+)"
+    // Matches test declarations: test "name" or test name
+    private static final Pattern TEST_DECLARATION_PATTERN = Pattern.compile(
+        "\\btest\\s+(?:\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))"
     );
 
     public void setAutoExecute(boolean autoExecute) {
@@ -92,132 +98,226 @@ public class TestHandler {
                 return;
             }
 
-            // Erstelle temporäres Verzeichnis für JUnit XML
-            Path tempXmlDir = Files.createTempDirectory("thyde-test-results-");
+            synchronized (projectLocks.computeIfAbsent(projectPath.toString(), k -> new Object())) {
+                runTestsForDocumentLocked(uri, text, filePath, projectPath);
+            }
+        } catch (Exception e) {
+            System.err.println("[ERROR] Error during test execution for " + uri + ": " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
 
-            try {
-                // Führe tyr test mit AAST und JUnit XML Ausgabe aus
-                List<String> command = new ArrayList<>();
-                command.add(TyrCompilerProxy.getTyrExecutable());
-                command.add("test");
-                command.add("--AAST");
-                command.add("-x=" + tempXmlDir.toString());
-                command.add("-P=" + projectPath.toString());
-                command.add("-s"); // Silent mode
+    /**
+     * Compiles the project, extracts the document's tests from the AAST and
+     * executes every test in its own tyr process. Tests run with --reuse-tl,
+     * so compilation is skipped completely and only test lowering and
+     * execution run. A crashing test does not prevent the remaining tests
+     * in the same class from running.
+     */
+    private void runTestsForDocumentLocked(String uri, String text, Path filePath, Path projectPath) throws IOException {
+        String targetFileName = filePath.getFileName().toString();
 
-                System.err.println("[INFO] Running tests for project: " + projectPath);
+        // Compile with AAST output: checks compilation and refreshes the AAST
+        // and lowering that the per-test runs subsequently reuse.
+        TyrCompilerProxy.CompileResult build = TyrCompilerProxy.buildProject(projectPath.toString());
 
-                java.lang.Process process = TyrCompilerProxy.createProcessBuilder(command).redirectErrorStream(true).start();
+        List<Diagnostic> allErrors = CompilerErrorParser.parse(build.output, null);
+        if (!allErrors.isEmpty() || build.output.contains("[error]")) {
+            System.err.println("[INFO] Compilation errors found, skipping test execution");
+            List<Diagnostic> compileErrors = CompilerErrorParser.parse(build.output, targetFileName);
+            if (!compileErrors.isEmpty()) {
+                client.publishDiagnostics(new PublishDiagnosticsParams(uri, compileErrors));
+            }
+            codeLensCache.put(uri, List.of());
+            testHoverHandler.remove(uri);
+            return;
+        }
 
-                String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-                int exitCode = process.waitFor();
+        List<AASTTestInfo> aastTestInfos = extractTestsFromAAST(projectPath, uri);
+        System.err.println("[INFO] Tests extracted from AAST for " + uri + ": " + aastTestInfos.size());
 
-                System.err.println("[INFO] Test execution completed with exit code: " + exitCode);
-                if (output != null && !output.trim().isEmpty()) {
-                    System.err.println("[DEBUG] Process output: " + output.trim());
+        if (aastTestInfos.isEmpty()) {
+            testStatusCache.put(uri, Map.of());
+            codeLensCache.put(uri, List.of());
+            testHoverHandler.remove(uri);
+            if (onTestsCompleted != null) {
+                onTestsCompleted.accept(uri);
+            }
+            client.publishDiagnostics(new PublishDiagnosticsParams(uri, List.of()));
+            return;
+        }
+
+        // Erstelle temporäres Verzeichnis für JUnit XML
+        Path tempXmlDir = Files.createTempDirectory("thyde-test-results-");
+
+        try {
+            Map<String, TestCase> testCaseMap = new HashMap<>();
+            Map<String, String> testOutputs = new HashMap<>();
+            Map<String, Integer> statusMap = new HashMap<>();
+
+            for (AASTTestInfo testInfo : aastTestInfos) {
+                String output;
+                try {
+                    output = runSingleTest(projectPath, tempXmlDir, testInfo);
+                } catch (Exception e) {
+                    // A crashing test must not prevent the remaining tests
+                    // in the same class from running.
+                    System.err.println("[ERROR] Test execution crashed for " + testInfo.fullName
+                        + ": " + e.getMessage());
+                    output = "";
                 }
 
-                // Parse compile errors from tyr output
-                List<Diagnostic> compileErrors = parseCompileErrors(output, uri);
-                if (!compileErrors.isEmpty()) {
-                    System.err.println("[INFO] Compilation errors found: " + compileErrors.size());
-                    // Publish compile errors and clear test CodeLenses
-                    client.publishDiagnostics(new PublishDiagnosticsParams(uri, compileErrors));
+                // Compilation errors invalidate the whole test run
+                if (!CompilerErrorParser.parse(output, null).isEmpty()) {
+                    List<Diagnostic> compileErrors = CompilerErrorParser.parse(output, targetFileName);
+                    if (!compileErrors.isEmpty()) {
+                        client.publishDiagnostics(new PublishDiagnosticsParams(uri, compileErrors));
+                    }
                     codeLensCache.put(uri, List.of());
+                    testHoverHandler.remove(uri);
                     return;
                 }
 
-                // Compilation succeeded - extract test information from AAST files using the SDK
-                // Try project directory first (where tyr generates out.aast.sg)
-                List<AASTTestInfo> aastTestInfos = extractTestsFromAAST(projectPath, uri);
-                if (aastTestInfos.isEmpty()) {
-                    // Fallback: try temp directory
-                    aastTestInfos = extractTestsFromAAST(tempXmlDir, uri);
-                }
-                System.err.println("[INFO] Tests extracted from AAST for " + uri + ": " + aastTestInfos.size());
+                // Every run overwrites the same XML files, so collect the
+                // results after each individual test run.
+                collectTestResults(tempXmlDir, projectPath, testCaseMap);
 
-                // Lese alle JUnit XML Dateien aus dem temporären Verzeichnis
-                List<String> xmlContents = new ArrayList<>();
-
-                if (Files.exists(tempXmlDir)) {
-                    try (var files = Files.list(tempXmlDir)) {
-                        files.filter(p -> p.toString().endsWith(".xml"))
-                            .forEach(p -> {
-                                try {
-                                    String xmlContent = Files.readString(p);
-                                    xmlContents.add(xmlContent);
-                                } catch (IOException e) {
-                                    System.err.println("[ERROR] Could not read XML file: " + p.getFileName() + ": " + e.getMessage());
-                                }
-                            });
-                    }
-                }
-
-                // Prüfe ob XML in stdout ist
-                if (xmlContents.isEmpty() && output != null && !output.isEmpty()) {
-                    if (output.contains("<?xml") || output.contains("<testsuite")) {
-                        xmlContents.add(output);
-                    }
-                }
-
-                System.err.println("[INFO] Found XML files: " + xmlContents.size());
-
-                // Parst alle Testergebnisse
-                List<TestCase> allTestCases = new ArrayList<>();
-                for (String xmlContent : xmlContents) {
-                    allTestCases.addAll(TestResultParser.parseTestResults(xmlContent, projectPath.toString()));
-                }
-
-                System.err.println("[INFO] Found test results: " + allTestCases.size());
-
-                // Create a map from test name to TestCase for lookup
-                Map<String, TestCase> testCaseMap = new HashMap<>();
-                for (TestCase testCase : allTestCases) {
-                    testCaseMap.put(testCase.getFullName(), testCase);
-                    testCaseMap.put(testCase.className + "." + testCase.name, testCase);
-                    testCaseMap.put(testCase.name, testCase);
-                }
-
-                // Build test status map: full name → status token type
-                Map<String, Integer> statusMap = new HashMap<>();
-                for (AASTTestInfo testInfo : aastTestInfos) {
-                    TestCase testCase = testCaseMap.get(testInfo.fullName);
-                    if (testCase == null) testCase = testCaseMap.get(testInfo.testName);
-                    int status;
-                    if (testCase == null) {
-                        status = SemanticTokensHandler.T_TEST_PENDING;
-                    } else if (testCase.skipped) {
+                TestCase testCase = findTestCase(testCaseMap, testInfo);
+                int status;
+                if (testCase != null) {
+                    if (testCase.skipped) {
                         status = SemanticTokensHandler.T_TEST_SKIP;
                     } else if (testCase.success) {
                         status = SemanticTokensHandler.T_TEST_PASS;
                     } else {
                         status = SemanticTokensHandler.T_TEST_FAIL;
                     }
-                    statusMap.put(testInfo.fullName, status);
-                    statusMap.put(testInfo.testName, status);
+                } else if (output.contains("Running 0 tests")) {
+                    // The test filter matched nothing (e.g. stale AAST)
+                    status = SemanticTokensHandler.T_TEST_PENDING;
+                } else {
+                    // No result: the test crashed or errored without a report
+                    status = SemanticTokensHandler.T_TEST_FAIL;
                 }
-                testStatusCache.put(uri, statusMap);
+                statusMap.put(testInfo.fullName, status);
+                statusMap.put(testInfo.testName, status);
 
-                // Trigger semantic token re-push so test status colors are applied
-                if (onTestsCompleted != null) {
-                    onTestsCompleted.accept(uri);
-                }
-
-                // Erstelle CodeLenses mit Test-Status (keine Test-Diagnostics)
-                List<CodeLens> codeLenses = createCodeLensesFromAAST(uri, text, aastTestInfos, testCaseMap);
-                codeLensCache.put(uri, codeLenses);
-
-                // Clear test diagnostics (test status is shown via CodeLens only)
-                client.publishDiagnostics(new PublishDiagnosticsParams(uri, List.of()));
-
-            } finally {
-                cleanupTempDirectory(tempXmlDir);
+                testOutputs.putAll(TestHoverHandler.parseTestOutput(output));
             }
 
-        } catch (Exception e) {
-            System.err.println("[ERROR] Error during test execution for " + uri + ": " + e.getMessage());
-            e.printStackTrace();
+            testStatusCache.put(uri, statusMap);
+
+            // Retain test regions and execution output for hover display
+            List<TestHoverHandler.TestRegion> testRegions = new ArrayList<>();
+            for (AASTTestInfo testInfo : aastTestInfos) {
+                testRegions.add(new TestHoverHandler.TestRegion(
+                    new Range(
+                        new org.eclipse.lsp4j.Position(Math.max(0, testInfo.startLine - 1), Math.max(0, testInfo.startColumn - 1)),
+                        new org.eclipse.lsp4j.Position(Math.max(0, testInfo.endLine - 1), Math.max(0, testInfo.endColumn - 1))
+                    ),
+                    testInfo.fullName,
+                    testInfo.testName
+                ));
+            }
+            testHoverHandler.update(uri, testRegions, testOutputs, statusMap);
+
+            // Trigger semantic token re-push so test status colors are applied
+            if (onTestsCompleted != null) {
+                onTestsCompleted.accept(uri);
+            }
+
+            // Erstelle CodeLenses mit Test-Status (keine Test-Diagnostics)
+            List<CodeLens> codeLenses = createCodeLensesFromAAST(uri, text, aastTestInfos, testCaseMap);
+            codeLensCache.put(uri, codeLenses);
+
+            // Clear test diagnostics (test status is shown via CodeLens only)
+            client.publishDiagnostics(new PublishDiagnosticsParams(uri, List.of()));
+
+        } finally {
+            cleanupTempDirectory(tempXmlDir);
         }
+    }
+
+    /**
+     * Runs a single test in its own tyr process. Tyr test names have the form
+     * package.type."test name" and -t is a substring filter, so the test name
+     * is quoted in the filter for an exact match.
+     */
+    private String runSingleTest(Path projectPath, Path xmlDir, AASTTestInfo testInfo)
+            throws IOException, InterruptedException {
+        String output = executeTestFilter(projectPath, xmlDir, quoteTestName(testInfo.fullName));
+        if (output.contains("Running 0 tests")) {
+            // Fallback if the AAST full name does not match the tyr name form
+            output = executeTestFilter(projectPath, xmlDir, testInfo.testName);
+        }
+        return output;
+    }
+
+    private String executeTestFilter(Path projectPath, Path xmlDir, String filter)
+            throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>();
+        command.add(TyrCompilerProxy.getTyrExecutable());
+        command.add("test");
+        // Reuse the lowering from the build: only test lowering and
+        // execution run, compilation is skipped completely.
+        command.add("--reuse-tl");
+        command.add("-t=" + filter);
+        command.add("-x=" + xmlDir.toString());
+        command.add("-P=" + projectPath.toString());
+        // No silent mode: the per-test output sections are needed
+        // for the hover display of retained test output.
+
+        System.err.println("[INFO] Running test: " + filter);
+
+        java.lang.Process process = TyrCompilerProxy.createProcessBuilder(command).redirectErrorStream(true).start();
+
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        int exitCode = process.waitFor();
+
+        System.err.println("[INFO] Test execution (filter " + filter + ") completed with exit code: " + exitCode);
+        return output;
+    }
+
+    /** Quotes the test name segment: package.Type.testName → package.Type."testName" */
+    private static String quoteTestName(String fullName) {
+        int dot = fullName.lastIndexOf('.');
+        if (dot < 0) {
+            return "\"" + fullName + "\"";
+        }
+        return fullName.substring(0, dot + 1) + "\"" + fullName.substring(dot + 1) + "\"";
+    }
+
+    /** Parses all JUnit XML files in the directory into the test case map. */
+    private void collectTestResults(Path xmlDir, Path projectPath, Map<String, TestCase> testCaseMap) {
+        if (!Files.exists(xmlDir)) {
+            return;
+        }
+
+        try (var files = Files.list(xmlDir)) {
+            files.filter(p -> p.toString().endsWith(".xml"))
+                .forEach(p -> {
+                    try {
+                        String xmlContent = Files.readString(p);
+                        for (TestCase testCase : TestResultParser.parseTestResults(xmlContent, projectPath.toString())) {
+                            testCaseMap.put(testCase.getFullName(), testCase);
+                            testCaseMap.put(testCase.className + "." + testCase.name, testCase);
+                            testCaseMap.put(testCase.name, testCase);
+                        }
+                    } catch (IOException e) {
+                        System.err.println("[ERROR] Could not read XML file: " + p.getFileName() + ": " + e.getMessage());
+                    }
+                });
+        } catch (IOException e) {
+            System.err.println("[ERROR] Could not list XML directory: " + e.getMessage());
+        }
+    }
+
+    private TestCase findTestCase(Map<String, TestCase> testCaseMap, AASTTestInfo testInfo) {
+        TestCase testCase = testCaseMap.get(testInfo.fullName);
+        if (testCase == null) {
+            testCase = testCaseMap.get(testInfo.testName);
+        }
+        return testCase;
     }
 
     /**
@@ -334,6 +434,14 @@ public class TestHandler {
     }
 
     /**
+     * Returns hover information with retained test execution output if the
+     * position lies within a test, otherwise {@code null}.
+     */
+    public Hover hover(String uri, org.eclipse.lsp4j.Position position) {
+        return testHoverHandler.hover(uri, position);
+    }
+
+    /**
      * Create CodeLenses from AAST test information and test results.
      * Each lens shows the test status at the test declaration line.
      */
@@ -410,77 +518,24 @@ public class TestHandler {
     }
 
     /**
-     * Parse compile errors from tyr test output.
-     * Format: [error] @ <file> from <line>:<col> until <line>:<col>
-     *         [error] <message line 1>
-     *         [error] <message line 2>
-     *         ...
-     * Collects all consecutive [error] lines as the full message.
+     * Parse compile errors from tyr output using the shared parser.
      */
-    private List<Diagnostic> parseCompileErrors(String output, String uri) {
-        List<Diagnostic> diagnostics = new ArrayList<>();
-        if (output == null || output.isEmpty()) {
-            return diagnostics;
+    /**
+     * Sets the status of all tests declared in the cached document text.
+     * Used to reflect the lifecycle: pending (grey) on change, compiled
+     * (yellow) after a successful compilation, and pass/fail/skip after a run.
+     */
+    public void markTests(String uri, int status) {
+        String text = documentCache.get(uri);
+        if (text == null) {
+            return;
         }
-
-        String targetFileName = Paths.get(java.net.URI.create(uri)).getFileName().toString();
-        String[] lines = output.split("\n");
-
-        for (int i = 0; i < lines.length; i++) {
-            Matcher matcher = COMPILE_ERROR_PATTERN.matcher(lines[i]);
-            if (matcher.find()) {
-                String file = matcher.group("file");
-                int startLine = Integer.parseInt(matcher.group("startLine")) - 1;
-                int startCol = Integer.parseInt(matcher.group("startCol")) - 1;
-                int endLine = Integer.parseInt(matcher.group("endLine")) - 1;
-                int endCol = Integer.parseInt(matcher.group("endCol")) - 1;
-
-                // Only include errors for the current file
-                if (!file.endsWith(targetFileName)) {
-                    continue;
-                }
-
-                // Collect all consecutive [error] lines as the message
-                // Preserve indentation: remove [error] prefix and exactly one space
-                StringBuilder message = new StringBuilder();
-                int j = i + 1;
-                while (j < lines.length && lines[j].startsWith("[error]")) {
-                    // Stop if we hit another error location pattern
-                    if (COMPILE_ERROR_PATTERN.matcher(lines[j]).find()) {
-                        break;
-                    }
-                    String content = lines[j].substring("[error]".length());
-                    // Remove exactly one leading space after [error], preserve the rest
-                    if (content.startsWith(" ")) {
-                        content = content.substring(1);
-                    }
-                    if (message.length() > 0) {
-                        message.append("\n");
-                    }
-                    message.append(content);
-                    j++;
-                }
-
-                if (message.length() == 0) {
-                    message.append("Compilation error");
-                }
-
-                Diagnostic diagnostic = new Diagnostic();
-                diagnostic.setRange(new Range(
-                    new org.eclipse.lsp4j.Position(Math.max(0, startLine), Math.max(0, startCol)),
-                    new org.eclipse.lsp4j.Position(Math.max(0, endLine), Math.max(0, endCol))
-                ));
-                diagnostic.setMessage(message.toString());
-                diagnostic.setSeverity(DiagnosticSeverity.Error);
-                diagnostic.setSource("Tyr Compiler");
-                diagnostics.add(diagnostic);
-
-                // Skip the consumed message lines
-                i = j - 1;
-            }
+        Map<String, Integer> statusMap = testStatusCache.computeIfAbsent(uri, k -> new ConcurrentHashMap<>());
+        Matcher matcher = TEST_DECLARATION_PATTERN.matcher(text);
+        while (matcher.find()) {
+            String name = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            statusMap.put(name, status);
         }
-
-        return diagnostics;
     }
 
     /**
@@ -552,5 +607,6 @@ public class TestHandler {
         documentCache.remove(uri);
         codeLensCache.remove(uri);
         testStatusCache.remove(uri);
+        testHoverHandler.remove(uri);
     }
 }

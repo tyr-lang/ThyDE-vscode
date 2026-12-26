@@ -93,7 +93,7 @@ unit-test:
 	@echo "$(GREEN)⚡ Führe Unit Tests aus...$(NC)"
 	cd server && \
 		mvn install:install-file -Dfile=lib/tyr.tooling.sdk.jar -DgroupId=tyr.tooling -DartifactId=sdk -Dversion=1.0 -Dpackaging=jar -q && \
-		mvn test -Dtest='SemanticTokensHandlerTest,DocumentSymbolHandlerTest' -Dskip.signing=true
+		mvn test -Dtest='SemanticTokensHandlerTest,DocumentSymbolHandlerTest,TestHoverHandlerTest,CompilerErrorParserTest,TestHandlerTest' -Dskip.signing=true
 
 # Integrationstests mit echtem Tyr Compiler und LSP-Server
 integration-test:

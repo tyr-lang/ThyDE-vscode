@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -147,5 +148,47 @@ public class TestHandlerTest {
         List<TestCase> testCases = TestResultParser.parseTestResults(xmlContent, "/tmp/test");
         assertNotNull(testCases);
         assertEquals(2, testCases.size());
+    }
+
+    @Test
+    public void testMarkTestsSetsStatusForDeclaredTests() {
+        TestHandler handler = new TestHandler();
+        String uri = "file:///tmp/project/src/sample.tyr";
+        handler.cacheDocument(uri, """
+            test "named test" {
+                assert true
+            }
+            test simpleTest {
+                assert true
+            }
+            """);
+
+        handler.markTests(uri, SemanticTokensHandler.T_TEST_PENDING);
+
+        Map<String, Integer> statuses = handler.getTestStatuses(uri);
+        assertEquals(SemanticTokensHandler.T_TEST_PENDING, statuses.get("named test"));
+        assertEquals(SemanticTokensHandler.T_TEST_PENDING, statuses.get("simpleTest"));
+    }
+
+    @Test
+    public void testMarkTestsLifecyclePendingThenCompiled() {
+        TestHandler handler = new TestHandler();
+        String uri = "file:///tmp/project/src/sample.tyr";
+        handler.cacheDocument(uri, "test sampleTest {\n    assert true\n}\n");
+
+        handler.markTests(uri, SemanticTokensHandler.T_TEST_PENDING);
+        assertEquals(SemanticTokensHandler.T_TEST_PENDING,
+            handler.getTestStatuses(uri).get("sampleTest"));
+
+        handler.markTests(uri, SemanticTokensHandler.T_TEST_COMPILED);
+        assertEquals(SemanticTokensHandler.T_TEST_COMPILED,
+            handler.getTestStatuses(uri).get("sampleTest"));
+    }
+
+    @Test
+    public void testMarkTestsUnknownDocumentIsIgnored() {
+        TestHandler handler = new TestHandler();
+        handler.markTests("file:///tmp/not-cached.tyr", SemanticTokensHandler.T_TEST_PENDING);
+        assertTrue(handler.getTestStatuses("file:///tmp/not-cached.tyr").isEmpty());
     }
 }

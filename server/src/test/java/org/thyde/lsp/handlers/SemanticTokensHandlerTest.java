@@ -56,11 +56,11 @@ public class SemanticTokensHandlerTest {
     class LegendTests {
 
         @Test
-        @DisplayName("Legend has 45 token types")
-        void testLegendHas45TokenTypes() {
+        @DisplayName("Legend has 46 token types")
+        void testLegendHas46TokenTypes() {
             SemanticTokensLegend legend = SemanticTokensHandler.LEGEND;
             assertNotNull(legend);
-            assertEquals(45, legend.getTokenTypes().size());
+            assertEquals(46, legend.getTokenTypes().size());
         }
 
         @Test

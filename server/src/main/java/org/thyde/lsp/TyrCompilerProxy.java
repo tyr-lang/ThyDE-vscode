@@ -109,6 +109,39 @@ public class TyrCompilerProxy {
         }
     }
 
+    /** Result of a project compilation. */
+    public static class CompileResult {
+        public final int exitCode;
+        public final String output;
+
+        public CompileResult(int exitCode, String output) {
+            this.exitCode = exitCode;
+            this.output = output;
+        }
+    }
+
+    /**
+     * Compiles a project and writes the annotated AST, so the AAST and the
+     * lowering are up to date. Used to check compilation and to refresh the
+     * AAST before tests are executed with --reuse-tl.
+     * --keep-tmp-files is required so the lowering (out.tl) stays in the
+     * project; otherwise tyr deletes it and --reuse-tl would recompile
+     * from scratch on every test run.
+     */
+    public static CompileResult buildProject(String projectRoot) {
+        try {
+            Process process = createProcessBuilder(
+                List.of(tyrExecutable, "build", "--AAST", "--keep-tmp-files", "-P=" + projectRoot))
+                .redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int exitCode = process.waitFor();
+            return new CompileResult(exitCode, output);
+        } catch (Exception e) {
+            System.err.println("[ERROR] Error building project " + projectRoot + ": " + e.getMessage());
+            return new CompileResult(-1, e.getMessage());
+        }
+    }
+
     public static String checkSyntax(String uri, String content) {
         if (!isTyrAvailable()) {
             return null;

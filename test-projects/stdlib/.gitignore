@@ -7,6 +7,3 @@ out.*.sg
 *.ll
 *.bc
 *.tests
-
-# Keep compiled AAST files: the semantic-token integration tests need them
-!out.aast.sg

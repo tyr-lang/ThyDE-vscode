@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as childProcess from 'child_process';
 import { LanguageClient, LanguageClientOptions, ServerOptions, ErrorHandlerResult, CloseHandlerResult, ErrorAction, CloseAction } from 'vscode-languageclient/node';
 
@@ -8,7 +9,10 @@ let client: LanguageClient;
 let outputChannel: vscode.OutputChannel;
 
 // Token type indices matching SemanticTokensHandler.TOKEN_TYPES
-const TOKEN_TYPE_COUNT = 45;
+const TOKEN_TYPE_COUNT = 46;
+
+// Index of the "test.fail" token type in SemanticTokensHandler.TOKEN_TYPES
+const TEST_FAIL_TOKEN_TYPE = 39;
 
 // Modifier bit 0 = declaration (set by server for definitions)
 const MOD_DECLARATION = 1;
@@ -73,8 +77,8 @@ const CATEGORY_TIERS: Array<{ from: number; to: number; tier: number }> = [
 // at all; VS Code's bracket pair
 // coloring shows through. No near-white colors otherwise: everything is
 // either saturated or mid-bright, so uncolored text would be noticeable.
-// Every one of the 90 colors (45 uses +
-// 45 declarations) is pairwise distinct by at least 5% on one HSV channel
+// Every one of the 92 colors (46 uses +
+// 46 declarations) is pairwise distinct by at least 5% on one HSV channel
 // (hue >= 18 deg, or S/V >= 5 points) — verified by a generator script.
 // Exception: placementTarget (40) intentionally shares the field definition
 // (property, 8) color — a placement target is a field definition, and its
@@ -127,6 +131,7 @@ const DARK_THEME_USE = [
     '#a6a6a6', // 42 bracket (unused — brackets are not decorated, VS Code colors them)
     '#3b5954', // 43 number.suffix (faded 2/3 into background)
     '#7be0d3', // 44 keyword.bool (true/false — teal close to the number color)
+    '#e6d522', // 45 test.compiled (yellow)
 ];
 const DARK_THEME_DECL = [
     '#33aaff', // 0 variable declaration (blue, more intense than parameter definitions)
@@ -174,6 +179,7 @@ const DARK_THEME_DECL = [
     '#bfacac', // 42 bracket (unused — brackets are not decorated, VS Code colors them)
     '#40736a', // 43 number.suffix
     '#59ffe3', // 44 keyword.bool
+    '#ffeb0d', // 45 test.compiled (yellow)
 ];
 
 function tierOf(i: number): number {
@@ -234,12 +240,14 @@ function getDecorationRenderOptions(): { use: vscode.DecorationRenderOptions[]; 
     }
 
     // Test status colors — override the generated colors
-    // 36: test.pending (grey), 37: test.pass (green), 38: test.skip (yellow), 39: test.fail (red)
+    // 36: test.pending (grey), 37: test.pass (green), 38: test.skip (yellow),
+    // 39: test.fail (red), 45: test.compiled (yellow)
     const testStatusColors: Record<number, { dark: string; light: string }> = {
         36: { dark: '#808080', light: '#6E7681' }, // pending — grey
         37: { dark: '#4EC9B0', light: '#1A7F37' }, // pass — green
         38: { dark: '#DCDCAA', light: '#9A6700' }, // skip — yellow
         39: { dark: '#F14C4C', light: '#CF222E' }, // fail — red
+        45: { dark: '#DCDCAA', light: '#9A6700' }, // compiled — yellow
     };
     for (const [idx, colors] of Object.entries(testStatusColors)) {
         const i = parseInt(idx);
@@ -308,7 +316,9 @@ export function activate(context: vscode.ExtensionContext) {
         command: 'java',
         args: [...javaArgs, '-jar', serverPath],
         options: {
-            cwd: context.extensionPath,
+            // Stable working directory: the extension install directory can be
+            // replaced during upgrades, which breaks spawned processes (tyr).
+            cwd: os.homedir(),
             env: { ...process.env }
         }
     };
@@ -316,9 +326,6 @@ export function activate(context: vscode.ExtensionContext) {
     // Client options
     const clientOptions: LanguageClientOptions = {
         documentSelector: [{ scheme: 'file', language: 'tyr' }],
-        synchronize: {
-            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.tyr'),
-        },
         outputChannel: outputChannel,
         errorHandler: {
             error: (error: Error, message: any, count: number | undefined): ErrorHandlerResult => {
@@ -503,6 +510,18 @@ function reapplyAllDecorations(): void {
     }
 }
 
+let failedTestDecorationType: vscode.TextEditorDecorationType | undefined;
+
+/** Decoration that renders failed test tokens bold. */
+function getFailedTestDecorationType(): vscode.TextEditorDecorationType {
+    if (!failedTestDecorationType) {
+        failedTestDecorationType = vscode.window.createTextEditorDecorationType({
+            fontWeight: 'bold'
+        });
+    }
+    return failedTestDecorationType;
+}
+
 /**
  * Apply decorations for a specific URI to all matching visible editors.
  */
@@ -513,6 +532,10 @@ function applyDecorationsToEditor(uri: string, useRanges: vscode.Range[][], decl
                 editor.setDecorations(useDecorationTypes[tokenType], useRanges[tokenType]);
                 editor.setDecorations(declarationDecorationTypes[tokenType], declRanges[tokenType]);
             }
+            editor.setDecorations(getFailedTestDecorationType(), [
+                ...useRanges[TEST_FAIL_TOKEN_TYPE],
+                ...declRanges[TEST_FAIL_TOKEN_TYPE]
+            ]);
         }
     }
 }
@@ -569,6 +592,10 @@ function checkTyrCompiler(compilerPath: string, config: vscode.WorkspaceConfigur
 }
 
 export function deactivate(): Thenable<void> | undefined {
+    if (failedTestDecorationType) {
+        failedTestDecorationType.dispose();
+        failedTestDecorationType = undefined;
+    }
     if (!client) {
         return undefined;
     }

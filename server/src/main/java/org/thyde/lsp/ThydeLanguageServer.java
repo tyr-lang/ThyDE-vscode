@@ -24,6 +24,13 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
     public void connect(ThydeLanguageClient client) {
         this.client = client;
         this.diagnosticHandler.setClient(client);
+        this.diagnosticHandler.setOnCompileSuccess(uri -> {
+            testHandler.markTests(uri, SemanticTokensHandler.T_TEST_COMPILED);
+            String text = diagnosticHandler.getDocumentContent(uri);
+            if (text != null) {
+                pushSemanticTokens(uri, text);
+            }
+        });
         this.completionHandler.setClient(client);
         this.testHandler.setClient(client);
         this.testHandler.setOnTestsCompleted(uri -> {
@@ -119,6 +126,8 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
         String text = diagnosticHandler.getDocumentContent(uri);
         if (text != null) {
             testHandler.cacheDocument(uri, text);
+            // Changed tests are grey immediately until they compile again
+            testHandler.markTests(uri, SemanticTokensHandler.T_TEST_PENDING);
             pushSemanticTokens(uri, text);
         }
     }
@@ -201,6 +210,11 @@ public class ThydeLanguageServer implements LanguageServer, TextDocumentService 
 
     @Override
     public CompletableFuture<Hover> hover(HoverParams params) {
+        String uri = params.getTextDocument().getUri();
+        Hover testHover = testHandler.hover(uri, params.getPosition());
+        if (testHover != null) {
+            return CompletableFuture.completedFuture(testHover);
+        }
         return hoverHandler.handleHover(new TextDocumentPositionParams(
             params.getTextDocument(),
             params.getPosition()

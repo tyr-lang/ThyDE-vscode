@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  */
 public class SemanticTokensHandler {
 
-    // ===== Token types (45 total) =====
+    // ===== Token types (46 total) =====
     public static final List<String> TOKEN_TYPES = List.of(
         "variable",           // 0
         "function",           // 1
@@ -73,7 +73,8 @@ public class SemanticTokensHandler {
         "punctuation",        // 41: , and ; (faded towards background)
         "bracket",            // 42: ( ) [ ] { } (client may leave these to VS Code)
         "number.suffix",      // 43: numeric literal type suffix (u8, i32, L, f, ...)
-        "keyword.bool"        // 44: true, false (boolean literals; null stays keyword.literal)
+        "keyword.bool",       // 44: true, false (boolean literals; null stays keyword.literal)
+        "test.compiled"       // 45: compiled but not run yet (yellow)
     );
 
     public static final List<String> TOKEN_MODIFIERS = List.of(
@@ -123,6 +124,7 @@ public class SemanticTokensHandler {
     public static final int T_TEST_PASS = 37;
     public static final int T_TEST_SKIP = 38;
     public static final int T_TEST_FAIL = 39;
+    public static final int T_TEST_COMPILED = 45;
     public static final int T_PLACEMENT_TARGET = 40;
     public static final int T_PUNCTUATION = 41;
     public static final int T_BRACKET = 42;
